@@ -3,12 +3,13 @@
 No broker I/O: the only opener is an in-memory fixture. Production activation
 requires separate custodian enforcement and independent review.
 """
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 
@@ -19,7 +20,7 @@ TOKEN = 'SYNTHETIC-FIXTURE-ONLY'
 
 def snapshot(path):
     path = Path(path).resolve(strict=True)
-    with sqlite3.connect(path.as_uri()+'?mode=ro', uri=True) as db:
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
         if db.execute('SELECT purpose FROM fixture_identity').fetchall() != [('synthetic-only',)]:
             raise Blocked('synthetic fixture only')
@@ -50,7 +51,10 @@ class WitnessedBudget:
             raise Blocked('original witness required')
         with self.witness.open('r+', encoding='ascii') as file:
             fcntl.flock(file, fcntl.LOCK_EX)
-            lines = file.read().splitlines()
+            contents = file.read()
+            lines = contents.splitlines()
+            if not contents.endswith('\n') or any(not re.fullmatch('[0-9a-f]{64}', line) for line in lines):
+                raise Blocked('invalid witness history')
             before = snapshot(self.budget.path)
             if not lines or lines[-1] != before:
                 raise Blocked('ledger/witness mismatch; no rollback or reset')
