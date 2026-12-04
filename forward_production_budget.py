@@ -17,7 +17,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from forward_budget import Blocked, ForwardBudget, OPERATIONS, BYTES
+from forward_budget import Blocked, ForwardBudget, OPERATIONS, BYTES, RESERVATION, transaction
 from forward_witness import replay, line, transition_event
 
 BASE = Path('/var/lib/nifty-forward-v12')
@@ -126,6 +126,21 @@ class ProductionBudget(ForwardBudget):
             raise Blocked('unresolved restriction or prior charge')
 
 
+    def finish(self,ident,outcome,size=None,receipt_sha256=None):
+        if (type(ident) is not int or outcome not in ('success','failed','blocked')
+                or (size is not None and (type(size) is not int or not 0<=size<=RESERVATION))
+                or (outcome=='success' and (size is None or not isinstance(receipt_sha256,str)
+                    or not HEX.fullmatch(receipt_sha256)))
+                or (outcome!='success' and receipt_sha256 is not None)):
+            raise Blocked('invalid receipt-bound settlement')
+        with transaction(self.path) as db:
+            self._check(db)
+            row = db.execute("UPDATE forward_attempts SET bytes=?,outcome=?,receipt_sha256=? WHERE id=? AND outcome='pending'",
+                (RESERVATION if size is None else size,outcome,receipt_sha256,ident))
+            if row.rowcount!=1:
+                raise Blocked('unknown or already settled reservation')
+
+
 def production_snapshot(path):
     info = path.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
@@ -141,7 +156,7 @@ def accounting_rows(path):
     production_snapshot(path)
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
         db.execute('PRAGMA query_only=ON')
-        return db.execute('SELECT id,day,minutes,bytes,outcome FROM forward_attempts ORDER BY id').fetchall()
+        return db.execute('SELECT id,day,minutes,bytes,outcome,receipt_sha256 FROM forward_attempts ORDER BY id').fetchall()
 
 
 class ProtectedBudget:
@@ -165,7 +180,7 @@ class ProtectedBudget:
             fcntl.flock(file,fcntl.LOCK_EX)
             file.seek(0)
             data = file.read(65537)
-            expected = replay(data,self.budget.evidence)
+            expected = replay(data,self.budget.evidence,bind_receipts=True)
             before = accounting_rows(self.budget.path)
             if before!=expected:
                 raise Blocked('ledger rollback or incomplete commit')
@@ -173,8 +188,8 @@ class ProtectedBudget:
             yield
             after = accounting_rows(self.budget.path)
             if after!=before:
-                entry = line(transition_event(before,after))
-                if replay(data+entry,self.budget.evidence)!=after:
+                entry = line(transition_event(before,after,bind_receipts=True))
+                if replay(data+entry,self.budget.evidence,bind_receipts=True)!=after:
                     raise Blocked('invalid witness transition')
                 file.write(entry)
                 file.flush()
@@ -188,6 +203,14 @@ class ProtectedBudget:
         with self.guard():
             return self.budget.reserve(day,minutes)
 
-    def finish(self,ident,outcome,size=None):
+    def finish(self,ident,outcome,size=None,receipt_sha256=None):
         with self.guard():
-            self.budget.finish(ident,outcome,size)
+            self.budget.finish(ident,outcome,size,receipt_sha256)
+
+    def settled(self):
+        with self.guard():
+            self.budget.totals()
+            rows = accounting_rows(self.budget.path)
+            if any(r[4] in ('pending','blocked') for r in rows):
+                raise Blocked('unsettled or blocked witnessed attempt; completion forbidden')
+            return {(day,minutes): receipt for _,day,minutes,_,outcome,receipt in rows if outcome=='success'}
