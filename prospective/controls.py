@@ -35,8 +35,14 @@ def sync_clock():
     try:
         row = subprocess.run(['chronyc', '-c', 'tracking'], check=True, capture_output=True,
                              timeout=3, text=True).stdout.strip().split(',')
-        offset, delay, dispersion = (float(row[i])*1000 for i in (3, 9, 10))
-        if (len(row) != 13 or row[-1] != 'Normal' or not 0 < int(row[1]) < 16
+        # CSV fields: reference ID, name, stratum, reference time, system time,
+        # last offset, RMS offset, frequency, residual frequency, skew,
+        # root delay, root dispersion, update interval, leap status.
+        if len(row) != 14:
+            raise ValueError
+        offset, delay, dispersion = (float(row[i])*1000 for i in (4, 10, 11))
+        if (row[-1] != 'Normal' or not 0 < int(row[2]) < 16
+                or row[0].upper() in ('00000000', '7F7F0101')
                 or not all(map(math.isfinite, (offset, delay, dispersion))) or min(delay, dispersion) < 0):
             raise ValueError
         return {'offset_ms': offset, 'uncertainty_ms': delay / 2 + dispersion,
