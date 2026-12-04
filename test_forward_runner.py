@@ -82,8 +82,12 @@ class CandidateIntegrationTests(unittest.TestCase):
         with self.assertRaises(Blocked):
             self.collect({self.jobs[0].key:(403,b'')})
         self.assertEqual(self.budget.totals(),(1,0))
-        with self.assertRaises(Blocked):
+        with self.assertRaisesRegex(Stop, 'upstox suspended by attempt 1'):
             self.collect({self.jobs[1].key:(200,self.body(self.jobs[1]))})
+        self.assertEqual(self.budget.totals(),(1,0))
+        with closing(sqlite3.connect(self.root/'pilot.sqlite')) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM attempts').fetchone(), (1,))
+        self.assertFalse(list(self.root.glob('candidate-v3/**/*.parquet')))
 
     def test_invalid_approval_no_reservation(self):
         self.approval['independent_review_approved'] = False
