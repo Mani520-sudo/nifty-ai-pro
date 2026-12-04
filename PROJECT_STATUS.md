@@ -43,5 +43,11 @@ Do not train models using uncertified data.
 
 NEXT TASK:
 
-Complete the consolidated data-source research
-and acquisition implementation.
+Independently review the consolidated acquisition pilot and source inventory.
+The cloud implementation covers 24 inventory groups and 15 partial adapter
+selectors, with four bounded download routes and eleven local archive import
+selectors. The 17 new synthetic tests passed. Full discovery ran 138 tests
+and reported 60 errors involving missing historical repository evidence.
+See ACQUISITION_READINESS_REPORT.md for the breakdown and ACQUISITION_PLAN.md
+for personal-laptop operation. Actual source entitlement, product-specific
+rights, costs, historical coverage and independent approval remain BLOCKED.
