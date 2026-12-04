@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if (( EUID != 0 )); then echo 'Run with sudo on the personal Linux Mint laptop.' >&2; exit 1; fi
 python3 -c 'import sys, platform; sys.exit(0 if sys.implementation.name == "cpython" and sys.version_info[:2] == (3,12) and platform.machine() == "x86_64" else "Requires CPython 3.12 on x86_64")'
+command -v chronyc >/dev/null || { echo 'Chrony client required; review and install Chrony separately before deployment.' >&2; exit 1; }
 unit=nifty-prospective.service
 if systemctl is-active --quiet "$unit" || systemctl is-enabled --quiet "$unit"; then
     echo 'Stop and disable the existing recorder before updating.' >&2; exit 1
