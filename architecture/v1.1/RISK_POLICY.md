@@ -1,0 +1,15 @@
+# Independent risk policy — v1.1
+
+Paper only. No actual orders. This policy is a proposed conservative implementation of the user's INR 500 cumulative loss limit; gains do not replenish it until explicitly agreed otherwise. Never imply guaranteed real-money protection.
+
+- C = initial paper capital INR 10,000 plus reconciled realized net results, less reserved/unsettled cash where applicable.
+- L = sum of max(0, -closed position net P&L) across lifetime positions; charge all associated fees to the position once, include known unresolved liabilities in reservations.
+- R = sum of conservative maximum total net losses reserved for open/pending positions; no credit for hoped-for exits. Determine the bound using full long-option debit and adverse execution and settlement/fee cases. If uncertain, reject.
+- Available risk = max(0, 500 - L - R). Require L + R <= 500 before and after every admitted event. Require sufficient unencumbered cash for the full debit and liabilities. Use atomic transactions; close releases reservation and books actual net loss together. If simulated loss exceeds reserved bound, halt and record a violation, never truncate losses.
+- One whole dated lot minimum, initially at most one open/pending position, long CE or PE only. No shorts, futures positions, leverage or martingale. No new entries after 10:30 or when planned exit exceeds cutoff. Exit monitoring continues until reconciled. No quota to hit INR 500.
+- Deny if unapproved rights, missing/expired master, unknown charges, stale quote, insufficient size, excessive spread, unvalidated model or fallback, nonpositive validated net opportunity, clock/connection/ledger issues, duplicate decision, expired signal, manual kill or exceeded cap. Thresholds fixed before evaluation from development evidence. Model cannot modify veto rules.
+- Stop-loss is a trigger, not a fill guarantee. Do not rely on it as the maximum possible loss. If entry or exit fails, preserve exposure reservation until reconciled. Restart with new entries blocked until verification. Alerts are advisory, not fills.
+
+Golden examples (illustrative 65-unit lot; not current lot assertion): INR 8 premium = INR 520 debit, reject before fees. INR 5 premium = INR 325 debit; with assumed bounded charges INR 50 and remaining budget INR 500, affordability passes only (other gates still required); with prior INR 150 consumed, reject. A closed net loss INR 100 increments L by 100; a later INR 200 gain does not restore capacity. A concurrent reservation must fail if combined bounds exceed remaining budget. An unresolved exit keeps its reservation. A gap through a stop must use subsequent eligible quote or remain unresolved. Verify actual dated lot and fee bounds for every simulated contract.
+
+Required tests: atomic concurrent proposals, duplicate IDs, repeated/reordered events, full-premium loss, expiry and fee unknown, cash insufficiency, restart/crash, stale feed and quote size, cutoff, slippage and missing exit, kill switch, no replenishment, rejected signals, precision/rounding, realized/reserved reconciliation and bound violation halt.
