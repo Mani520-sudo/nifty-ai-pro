@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 def production_plan():
     plan,jobs = forward_plan(STORE,ACCOUNT)
     plan['policy'] = 'v1.2-production-candidate'
-    for name in ('forward_production.py','forward_production_budget.py','forward_witness.py','forward_provision.py'):
+    for name in ('forward_production.py','forward_production_budget.py','forward_witness.py','forward_provision.py','intraday_pilot.py'):
         plan['engine'][name] = digest((HERE/name).read_bytes())
     return plan,jobs
 
@@ -55,6 +55,33 @@ class ProductionLedger(ForwardPilotLedger):
         if wait>0:
             sleep(wait)
         return super().reserve(job,sleep,approval_check)
+
+
+    def finish(self,ident,state,code,size,retry_at=0):
+        if ident not in self.charges:
+            raise Blocked('unknown reservation')
+        if state=='interrupted':
+            return
+        Journal.finish(self,ident,state,code,size,retry_at)
+        jobkey, = self.conn.execute('SELECT job FROM attempts WHERE id=?',(ident,)).fetchone()
+        receipt = self.receipt(self.allowed[jobkey]) if state=='stored' else None
+        outcome = 'success' if receipt and receipt['status']=='candidate' else 'blocked'
+        self.budget.finish(self.charges.pop(ident),outcome,size,
+                           digest(encoded(receipt)) if outcome=='success' else None)
+        if outcome=='blocked':
+            raise Blocked('noncandidate or failed response; tranche stopped')
+
+
+def verify_receipt_settlement(ledger,budget,job,receipt):
+    settled = budget.settled()
+    key = (str(job.day),job.minutes)
+    if receipt is None:
+        if key in settled:
+            raise Blocked('witnessed receipt missing')
+        return
+    if receipt['status']!='candidate' or settled.get(key)!=digest(encoded(receipt)):
+        raise Blocked('receipt lacks matching successful witnessed settlement')
+    ledger.raw(receipt)
 
 
 def collect():
@@ -99,7 +126,7 @@ def collect():
     db = ACCOUNT/'usage.sqlite'
     production_snapshot(db)
     budget = ProtectedBudget(ProductionBudget(db,transition_id),WITNESS,check)
-    budget.totals()
+    budget.settled()
     results = []
     token = None
     with exclusive(STORE), closing(ProductionLedger(STORE,plan,jobs,approval['permissions'],budget)) as ledger:
@@ -107,22 +134,27 @@ def collect():
         for job in jobs:
             check()
             existing = ledger.receipt(job)
+            verify_receipt_settlement(ledger,budget,job,existing)
             if existing:
-                # Verify retained bytes before returning cached metadata.
-                ledger.raw(existing)
-                if existing['status']!='candidate':
-                    raise Blocked('previous noncandidate receipt')
                 state = 'cached'
             else:
                 if token is None:
                     token = hidden_token()
                 check()
-                state = fetch(ledger,job,token,approval_check=check)
+                state = fetch(ledger,job,token,approval_check=check,pre_dispatch_check=check)
             receipt = ledger.receipt(job)
-            if not receipt or receipt['status']!='candidate':
+            if not receipt:
                 raise Blocked('candidate not admitted; tranche stopped')
+            verify_receipt_settlement(ledger,budget,job,receipt)
             results.append(dict(job=job.key,transport=state,quality='candidate',
                                 research_admission='BLOCKED'))
+        if set(budget.settled())!={(str(j.day),j.minutes) for j in jobs}:
+            raise Blocked('incomplete witnessed tranche')
+        for job in jobs:
+            receipt = ledger.receipt(job)
+            if receipt is None:
+                raise Blocked('missing completed receipt')
+            verify_receipt_settlement(ledger,budget,job,receipt)
     return results
 
 
