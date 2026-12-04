@@ -23,3 +23,17 @@
 ## Outstanding decisions
 
 The custodian must restore the exact missing originals, reconcile all prior usage and unresolved denials, verify licences and source-specific historical coverage, and independently approve any bounded pilot. No authenticated provider entitlement, actual historical first-availability guarantee, free daily gold fixing, general news coverage, funding extension or phase approval has been established. Frozen project status and validation gates retain authority.
+
+
+## Combined local compatibility evidence — 4 December 2026
+
+Operator-provided terminal output for the private combined checkout of historical PR #1 `301ab1d5e4b2dc8e13559c63cf60ebf99f915c7d` and prospective PR #2 `11f14a6d8f30e8ee1336ddc7b76708af1665e86d`, with the original missing evidence restored:
+
+| DuckDB | Full discovery | Result |
+|---|---|---|
+| 1.5.3 (original warehouse pin) | 199 tests in 77.514 seconds | OK, exit 0 |
+| 2.0.1 (prior acquisition pin) | 199 tests in 59.946 seconds | FAILED, 20 error records, exit 1 |
+
+Both isolated installations reported no broken pip requirements. The simultaneous installation of both contradictory pins failed dependency resolution. The 2.0.1 error names cover warehouse and research regressions; tracebacks were not supplied, so their precise underlying cause is not established. The prior cloud-only 2.0.1 observations above remain historical evidence, not the selected dependency.
+
+Decision: retain the original DuckDB 1.5.3 pin, align requirements-acquisition.txt in commit 8a1dfa72a200fe4101e3d249118ec60fd2e216a2, and leave the frozen warehouse lock unchanged. No production database migration is justified. The green run is operator-reported evidence for the two tested code revisions and runtime, not a new independent execution by the supervisor. Repeat combined discovery against the pin-aligned checkout before final review; engine fingerprints must be computed using the final files, not reused from earlier plans. Independent review, actual source entitlements, rights, prior usage reconciliation and live acquisition remain BLOCKED. No merge or collection authorization is granted by this compatibility result.
