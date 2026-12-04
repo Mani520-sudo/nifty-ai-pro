@@ -47,4 +47,4 @@ Official references: https://upstox.com/developer/api-documentation/api-usage-po
 
 ## Decision record
 
-Owner preparation request: received. Final owner acceptance of revised policy: pending. Independent policy review: pending (earlier accounting review BLOCKED). Implementation: not started. Effective additional allowance: **0 operations / 0 bytes**. Acquisition, training and live activation: BLOCKED. No funds committed.
+Owner preparation request: received. Owner acceptance of proposed option B and its exact 24-operation / 8,388,608-byte incremental cap at zero incremental INR cost: received in project chat on 2026-12-04. This is conditional policy acceptance, not independent approval, final architecture activation, or permission to dispatch. Final versioned ADR acceptance remains subject to independent review and any resulting changes. Independent policy review: pending (earlier accounting review BLOCKED). Implementation: not started. Effective additional allowance: **0 operations / 0 bytes**. Acquisition, training and live activation: BLOCKED. No funds committed.
