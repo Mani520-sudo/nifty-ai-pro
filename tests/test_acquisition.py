@@ -46,7 +46,12 @@ class AcquisitionTests(unittest.TestCase):
         scopes = source_scopes(self.jobs)
         from pilot_budget import encoded
         instant = datetime.now(timezone.utc)
-        self.doc = dict(plan_sha256=digest(encoded(self.plan)), reviewer='fixture', local_only=True,
+        balance = dict(all_prior_usage_reviewed=True)
+        for name,operations,size in [('warehouse',120,37192461),('earlier_pilots',2,123)]:
+            summary = encoded(dict(scope=name,operations=operations,bytes=size,source_evidence_sha256='c'*64))
+            (self.root.parent/digest(summary)).write_bytes(summary)
+            balance[name] = dict(operations=operations,bytes=size,evidence_sha256=digest(summary))
+        self.doc = dict(opening_balance=balance,plan_sha256=digest(encoded(self.plan)), reviewer='fixture', local_only=True,
                         independent_review_approved=True, incremental_inr=0, issued_utc=instant.isoformat(),
                         expires_utc=(instant+timedelta(hours=1)).isoformat(), calendar_and_exceptions_reviewed=True,
                         permissions={j.source:dict(bulk_local_use=True, evidence='synthetic fixture',scope_sha256=scopes[j.source],
@@ -138,7 +143,7 @@ class AcquisitionTests(unittest.TestCase):
     def test_macro_archives_require_exact_bytes_and_vintage(self):
         data = json.dumps(dict(count=1, offset=0, observations=[dict(date=DAY, realtime_start=DAY,
                                realtime_end=DAY,value='83.1')])).encode()
-        self.jobplan(dict(dataset='fx',day=DAY,instrument='DEXINUS',archive_sha256=digest(data)))
+        self.jobplan(dict(dataset='fx',day=DAY,instrument='DEXINUS',vintage=DAY,archive_sha256=digest(data)))
         file = self.root.parent/digest(data)
         file.write_bytes(b'wrong')
         with self.assertRaises(Stop):
@@ -151,10 +156,10 @@ class AcquisitionTests(unittest.TestCase):
             normalize(self.jobs[0], data.replace(b'2024-04-09', b'2025-04-09'))
 
     def test_wdi_annual_period_and_identity(self):
-        job = make_job(dict(dataset='macro',day='2024-12-31',instrument='FP.CPI.TOTL.ZG',archive_sha256='b'*64))
+        job = make_job(dict(dataset='macro',day='2024-12-31',instrument='FP.CPI.TOTL.ZG',captured_utc='2025-12-31T00:00:00Z',archive_sha256='b'*64))
         row = dict(indicator=dict(id=job.instrument),countryiso3code='IND',date='2024',value=3.15)
         def body():
-            return json.dumps([dict(total=1,pages=1,page=1,sourceid='2'),[row]]).encode()
+            return json.dumps([dict(total=1,pages=1,page=1,sourceid='2',lastupdated='2025-06-01'),[row]]).encode()
         self.assertEqual(normalize(job, body())[0]['value'], '3.15')
         row['value'] = None
         with self.assertRaises(ValueError):

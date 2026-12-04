@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 from pilot_budget import digest, encoded
 from acquire import NSEArchive, Sample
 from acquisition_fo import decode_derivatives
-from warehouse_plan import IST, Job, SEALED_START, START, calendar_day
+from warehouse_plan import EMBARGO, IST, Job, SEALED_START, START, calendar_day, split
 from warehouse_store import counter, grid, ohlc
 
 DATASETS = (
@@ -26,11 +26,9 @@ DATASETS = (
 SUPPORTED = {'india_vix', 'constituent', 'expired_option', 'expired_future'}
 ARCHIVES = {'macro': ('worldbank', ('FP.CPI.TOTL.ZG', 'NY.GDP.MKTP.KD.ZG')),
             'fx': ('fred', ('DEXINUS',)), 'crude': ('fred', ('DCOILBRENTEU',)),
-            'global_indices': ('fred', ('SP500', 'NIKKEI225')),
-            'gold': ('fred', ('GOLDAMGBD228NLBM',))}
-FRED_MACRO = ('FPCPITOTLZGIND','MKTGDPINA646NWDB','CPIAUCSL','GDPC1')
-FEEDS = {'historical_news': ('rbi', 'https://www.rbi.org.in/pressreleases_rss.xml'),
-         'rbi': ('rbi', 'https://www.rbi.org.in/pressreleases_rss.xml'),
+            'global_indices': ('fred', ('SP500', 'NIKKEI225'))}
+FRED_MACRO = ('FPCPITOTLZGIND','MKTGDPINA646NWDB','CPIAUCSL','GDPC1','ICSA')
+FEEDS = {'rbi': ('rbi', 'https://www.rbi.org.in/pressreleases_rss.xml'),
          'corporate_announcements': ('nse', 'https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml')}
 SUPPORTED.update(ARCHIVES)
 SUPPORTED.update(FEEDS)
@@ -53,6 +51,8 @@ class PilotJob:
     minutes: int
     vintage: date | None = None
     published_utc: str | None = None
+    through: date | None = None
+    archive_capture: date | None = None
 
 
 def make_job(spec):
@@ -117,12 +117,28 @@ def make_job(spec):
         source, series = ARCHIVES[dataset]
         if dataset=='macro' and spec.get('instrument') in FRED_MACRO:
             source,series = 'fred',FRED_MACRO
-        optional = {'archive_sha256','published_utc'} | ({'vintage'} if source=='fred' else set())
+        optional = {'archive_sha256','published_utc','publication_sha256','vintage'} if source=='fred' else {'archive_sha256','captured_utc'}
+        instrument = spec['instrument']
+        if source == 'fred':
+            if ('vintage' not in spec or ('published_utc' in spec) != ('publication_sha256' in spec)
+                    or ('publication_sha256' in spec and not re.fullmatch('[0-9a-f]{64}',spec['publication_sha256']))):
+                raise ValueError('explicit as-of date and paired publication evidence required')
+            if ((instrument in FRED_MACRO[:2] and (day.month,day.day)!=(1,1))
+                    or (instrument=='CPIAUCSL' and day.day!=1)
+                    or (instrument=='GDPC1' and (day.day!=1 or day.month not in (1,4,7,10)))
+                    or (instrument=='ICSA' and day.weekday()!=5)):
+                raise ValueError('invalid observation period label')
+        elif 'archive_sha256' not in spec or 'captured_utc' not in spec:
+            raise ValueError('original pre-holdout WDI archive and capture time required')
+        else:
+            capture = datetime.fromisoformat(spec['captured_utc'])
+            if capture.utcoffset() is None or not day <= capture.astimezone(timezone.utc).date() < SEALED_START:
+                raise ValueError('WDI capture outside historical period')
         if (set(spec) - optional != {'dataset','day','instrument'}
                 or spec['instrument'] not in series or ('archive_sha256' in spec and
                 not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256']))):
             raise ValueError('invalid public series archive')
-        vintage = date.fromisoformat(spec.get('vintage', str(day))) if source=='fred' else None
+        vintage = date.fromisoformat(spec['vintage']) if source=='fred' else None
         if vintage is not None and not day <= vintage < SEALED_START:
             raise ValueError('vintage outside approved period')
         published = None
@@ -142,9 +158,10 @@ def make_job(spec):
                    f'?source=2&date={day.year}&format=json&page=1&per_page=1')
         else:
             url = (f'https://api.stlouisfed.org/fred/series/observations?series_id={instrument}'
-                   f'&observation_start={day}&observation_end={day}&realtime_start={vintage}'
-                   f'&realtime_end={vintage}&file_type=json')
-        return PilotJob(digest(encoded(spec)), source, url, day, dataset, instrument, 0, vintage, published)
+                   f'&observation_start={day}&observation_end={day}&realtime_start={day}'
+                   f'&realtime_end={vintage}&output_type=1&file_type=json')
+        return PilotJob(digest(encoded(spec)), source, url, day, dataset, instrument, 0, vintage, published,
+                        archive_capture=capture.astimezone(timezone.utc).date() if source=="worldbank" else None)
     if dataset not in SUPPORTED or day >= SEALED_START or not calendar_day(day)['windows']:
         raise ValueError('unavailable adapter, sealed date or closed session')
     fields = {'dataset', 'day'}
@@ -181,9 +198,22 @@ def make_job(spec):
                     raise ValueError('invalid option terms')
             path = f'v2/expired-instruments/historical-candle/{key}/{minutes}minute'
         route = f'https://api.upstox.com/{path}/{day}/{day}'
+    through = None
+    if 'through' in spec:
+        fields.add('through')
+        through = date.fromisoformat(spec['through'])
+        if (not route.startswith('https://api.upstox.com/v3/') or str(through)!=spec['through']
+                or through < day or through.replace(day=1)!=day.replace(day=1)
+                or not calendar_day(through)['windows']):
+            raise ValueError('invalid inclusive Upstox V3 month window')
+        for offset in range((through-day).days+1):
+            session = day + timedelta(days=offset)
+            if split(session)!=split(day) or session in EMBARGO:
+                raise ValueError('range crosses a custody boundary')
+        route = route.rsplit('/',2)[0]+f'/{through}/{day}'
     if set(spec) != fields or str(day) != spec['day']:
         raise ValueError('unexpected job fields or noncanonical date')
-    return PilotJob(digest(encoded(spec)), source, route, day, dataset, instrument, minutes)
+    return PilotJob(digest(encoded(spec)), source, route, day, dataset, instrument, minutes, through=through)
 
 
 def verify_master(spec, body):
@@ -198,7 +228,7 @@ def verify_master(spec, body):
     fields = ('dataset', 'instrument', 'expiry', 'lot', 'side', 'strike')
     if (not isinstance(record['source_reference'], str) or not record['source_reference'].strip()
             or record['universe'] != 'NIFTY 50' or known.utcoffset() is None or known > opening
-            or not date.fromisoformat(record['valid_from']) <= day <= date.fromisoformat(record['valid_through'])
+            or not date.fromisoformat(record['valid_from']) <= day <= date.fromisoformat(spec.get('through',spec['day'])) <= date.fromisoformat(record['valid_through'])
             or any(record[k] != spec[k] for k in fields if k in spec)):
         raise ValueError('dated evidence does not establish requested instrument')
 
@@ -252,7 +282,8 @@ def decode_rss(job, body):
         link = item.findtext('link') or ''
         url = urlsplit(link)
         domain = 'rbi.org.in' if job.source == 'rbi' else 'nseindia.com'
-        if (not title or len(title)>2048 or link in items or url.scheme!='https' or url.username
+        if (not title or len(title)>2048 or link in items or url.scheme!='https' or url.username or url.fragment
+                or (url.query and not re.fullmatch(r'(?:ID|Id|id)=[0-9]{1,12}',url.query))
                 or not (url.hostname == domain or (url.hostname or '').endswith('.'+domain))):
             raise ValueError('ambiguous or unsupported feed item')
         items[link] = dict(published_utc=stamp.astimezone(timezone.utc).isoformat(), title=title, link=link)
@@ -285,23 +316,37 @@ def decode_contracts(job, body):
 
 def decode_wdi(job, body):
     meta, records = json.loads(body, parse_float=Decimal)
+    updated = date.fromisoformat(meta['lastupdated'])
+    if not job.day <= updated <= job.archive_capture:
+        raise ValueError('WDI revision outside historical custody')
     row, = records
     if (int(meta['total']) != 1 or int(meta['pages']) != 1 or int(meta['page']) != 1
             or str(meta['sourceid']) != '2' or row['countryiso3code'] != 'IND'
             or row['indicator']['id'] != job.instrument or row['date'] != str(job.day.year)
             or type(row['value']) not in (int, Decimal) or not Decimal(row['value']).is_finite()):
         raise ValueError('missing or wrong WDI observation')
-    return [dict(period=row['date'], value=str(row['value']))]
+    return [dict(period=row['date'], source_lastupdated=str(updated), value=str(row['value']))]
 
 
 def decode_fred(job, body):
     payload = json.loads(body)
-    row, = payload['observations']
-    if (int(payload['count']) != 1 or int(payload['offset']) != 0
-            or row['date'] != str(job.day) or any(row[k] != str(job.vintage) for k in ('realtime_start','realtime_end'))
-            or not isinstance(row['value'], str) or not Decimal(row['value']).is_finite()):
-        raise ValueError('missing observation or wrong vintage')
-    return [dict(period=row['date'], vintage=row['realtime_start'], value=row['value'])]
+    observations = payload['observations']
+    if not observations or int(payload['count'])!=len(observations) or int(payload['offset'])!=0:
+        raise ValueError('empty or incomplete observation history')
+    previous = None
+    for row in sorted(observations,key=lambda r:r['realtime_start']):
+        start,end = (date.fromisoformat(row[k]) for k in ('realtime_start','realtime_end'))
+        if (row['date']!=str(job.day) or not job.day<=start<=end<=job.vintage
+                or (previous is not None and start<=previous)):
+            raise ValueError('wrong period or overlapping real-time intervals')
+        previous = end
+    if end!=job.vintage or not isinstance(row['value'],str) or not Decimal(row['value']).is_finite():
+        raise ValueError('no value at requested as-of date')
+    # FRED clips intervals to the request bounds. A clipped left edge cannot date a revision.
+    vintage = str(start) if start>job.day else None
+    if job.published_utc and str(start)!=job.published_utc[:10]:
+        raise ValueError('publication evidence does not date the selected revision')
+    return [dict(period=row['date'], as_of=str(job.vintage), vintage=vintage, value=row['value'])]
 
 
 def decode_daily_index(job, body):
@@ -317,12 +362,20 @@ def decode_daily_index(job, body):
 
 
 def decode_candles(job, body):
-    payload = json.loads(body, parse_float=Decimal)
+    def unique_fields(pairs):
+        fields = dict(pairs)
+        if len(fields)!=len(pairs):
+            raise ValueError('duplicate candle envelope field')
+        return fields
+    payload = json.loads(body, parse_float=Decimal, object_pairs_hook=unique_fields)
     data = payload['data']
     if (payload['status'] != 'success' or not isinstance(data['candles'], list)
             or any(x.get('instrument_key', job.instrument) != job.instrument for x in (payload, data))):
         raise ValueError('wrong provider identity or candle schema')
-    expected = grid(job.day, calendar_day(job.day)['windows'], job.minutes)
+    expected = set()
+    for offset in range(((job.through or job.day)-job.day).days+1):
+        session = job.day + timedelta(days=offset)
+        expected.update(grid(session, calendar_day(session)['windows'], job.minutes))
     parsed = {}
     for row in data['candles']:
         if (not isinstance(row, list) or len(row) not in (6, 7)
@@ -358,7 +411,7 @@ def normalize(job, body):
         payload = json.loads(body)
         dates = payload['release_dates']
         if (int(payload['offset'])!=0 or int(payload['count'])!=1 or len(dates)!=1
-                or dates[0]['date']!=str(job.day) or str(dates[0]['release_id'])!=job.instrument):
+                or dates[0]['date']!=str(job.day) or str(dates[0].get('release_id',job.instrument))!=job.instrument):
             raise ValueError('missing or mismatched individual release date')
         return [dict(release_id=job.instrument,calendar_date=str(job.day),publication_time=None)]
     if job.dataset=='oi_volume':

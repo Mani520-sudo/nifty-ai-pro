@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from io import BytesIO, TextIOWrapper
 from zipfile import BadZipFile, ZipFile
+from warehouse_store import ohlc, price
 from zlib import error as CompressionError
 
 
@@ -43,6 +44,18 @@ def decode_derivatives(job, body):
                     rows[key] = dict(underlying=symbol,session=str(job.day),expiry=str(expiry),side=key[1],
                                      strike=str(key[2]) if is_option else None, reported_volume=int(volume),
                                      reported_oi=int(oi), volume_field=required[5], oi_field=required[6])
+                    fields = (('OPEN','HIGH','LOW','CLOSE','SETTLE_PR') if legacy else
+                              ('OpnPric','HghPric','LwPric','ClsPric','SttlmPric'))
+                    if any(k in row for k in fields):
+                        if not all(k in row for k in fields):
+                            raise ValueError('partial daily price schema')
+                        # Zero price fields on untraded contracts do not establish an OHLC bar.
+                        prices = [Decimal(row[k]) for k in fields[:4]]
+                        settlement = Decimal(row[fields[4]])
+                        rows[key].update(daily_ohlc=None if not any(prices) else list(map(str,ohlc(prices))),
+                                         daily_settlement=str(price(settlement)) if settlement else None,
+                                         price_fields=list(fields),price_unit='INR premium per unit' if is_option else 'index points',
+                                         price_frequency='daily')
     except (BadZipFile,RuntimeError,NotImplementedError,EOFError,CompressionError) as err:
         raise ValueError('invalid derivatives archive') from err
     if not rows:

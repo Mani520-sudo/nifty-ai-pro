@@ -22,7 +22,7 @@ def fetch_json(ledger, job, credential, check, opener=None, sleep=time.sleep):
         ledger.raw(receipt)
         return 'cached'
     prior = ledger.job_outcome(job)
-    if prior in ('absent','exhausted','oversize','slow'):
+    if prior in ('absent','route_invalid','exhausted','oversize','slow'):
         return prior
     url = job.url
     headers = {'Accept':'application/json'}
@@ -33,7 +33,7 @@ def fetch_json(ledger, job, credential, check, opener=None, sleep=time.sleep):
             url += '&'+urlencode({'api_key':credential})
         else:
             headers['Authorization'] = 'Bearer '+credential
-    elif (job.source != 'worldbank' and job.dataset!='oi_volume') or credential is not None:
+    elif job.source!='nse' or job.dataset!='oi_volume' or credential is not None:
         raise Stop('unsupported JSON source')
     elif job.dataset=='oi_volume':
         headers = {'Accept':'application/zip'}
@@ -49,13 +49,15 @@ def fetch_json(ledger, job, credential, check, opener=None, sleep=time.sleep):
             with response:
                 code = response.getcode()
                 retry = response.headers.get('Retry-After')
-                if code != 200:
+                if code==400 and job.source=='fred':
+                    body = read_body(response,min(8192,limit),lambda:ledger.reserve_probe_byte(ident))
+                elif code != 200:
                     # No error-body read. A key can appear in an error URL or message.
                     body = b''
                 else:
                     body = read_body(response,limit,lambda:ledger.reserve_probe_byte(ident))
         except BodyFailure as err:
-            ledger.finish(ident,err.state,code,err.size)
+            ledger.finish(ident,'invalid' if code==400 else err.state,code,err.size)
             raise
         except (OSError,URLError,HTTPException):
             # Retain the pessimistic charge on uncertain reads.
@@ -67,7 +69,7 @@ def fetch_json(ledger, job, credential, check, opener=None, sleep=time.sleep):
                     seconds = (int(retry) if retry.isascii() and retry.isdecimal()
                                else (parsedate_to_datetime(retry)-datetime.now(timezone.utc)).total_seconds())
                     delay = max(delay, seconds)
-                    if delay > 2**40:
+                    if delay > 86400:
                         raise ValueError
             except (ValueError,TypeError,OverflowError):
                 ledger.finish(ident,'invalid',code,0)
@@ -77,16 +79,28 @@ def fetch_json(ledger, job, credential, check, opener=None, sleep=time.sleep):
             if state=='exhausted':
                 return state
             continue
+        if code==401:
+            ledger.finish(ident,'credential',code,0)
+            raise Stop('HTTP 401; check credentials before resuming')
+        if code==400 and job.source=='fred':
+            try:
+                message = json.loads(body)
+                missing = (message.get('error_code')==400 and message.get('error_message') in (
+                    'Bad Request.  The series does not exist.', 'Bad Request. The series does not exist.'))
+            except (ValueError, AttributeError, RecursionError):
+                missing = False
+            if missing:
+                ledger.finish(ident,'route_invalid',code,len(body))
+                return 'route_invalid'
         if code == 404:
             ledger.finish(ident,'absent',code,0)
             return 'absent'
         if code != 200 or not body or (credential and credential.encode() in body):
-            ledger.finish(ident,'denied' if code in (402,403) else 'invalid',code,len(body))
+            ledger.finish(ident,'denied' if code in (402,403) or 300<=code<400 else 'invalid',code,len(body))
             raise Stop('source access or payload rejected')
         try:
             envelope = None if job.dataset=='oi_volume' else json.loads(body)
             valid = (body.startswith(b'PK\x03\x04') if job.dataset=='oi_volume' else
-                     isinstance(envelope,list) and len(envelope)==2 if job.source=='worldbank' else
                      isinstance(envelope,dict) and (isinstance(envelope.get('release_dates' if job.dataset=='event_calendar' else 'observations'),list)
                      if job.source=='fred' else envelope.get('status')=='success' and isinstance(envelope.get('data'),list)))
         except (ValueError,RecursionError):

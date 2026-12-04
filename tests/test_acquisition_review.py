@@ -39,7 +39,7 @@ class ReviewTests(unittest.TestCase):
         self.transport.open.side_effect = [pilot.Response(pilot.CSV.replace(b'09-04-2024',
                                            j.day.strftime('%d-%m-%Y').encode())) for j in jobs[8:16]]
         for state in ('stored','cached'):
-            rows = collect(self.root,plan,jobs,self.doc,batch=1,opener=self.transport,sleep=lambda _:None)
+            rows = collect(self.root,plan,jobs,self.doc,batch=1,opener=self.transport,archive_dir=self.root.parent,sleep=lambda _:None)
             self.assertEqual([r['job'] for r in rows],[j.key for j in jobs[8:16]])
             self.assertEqual({r['transport'] for r in rows},{state})
         self.assertEqual(self.transport.open.call_count,len(jobs[8:16]))
@@ -48,10 +48,9 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(Stop):
             self.collect()
         self.doc['campaign_review']['pilot_review_reference'] = 'synthetic-only'
-        self.transport.open.side_effect = [pilot.Response(pilot.CSV.replace(b'09-04-2024',
-                                           j.day.strftime('%d-%m-%Y').encode())) for j in jobs[:8]+jobs[16:]]
-        self.assertEqual(len(self.collect()),len(jobs))
-        self.assertEqual(self.transport.open.call_count,len(jobs))
+        with self.assertRaises(Stop):
+            self.collect()
+        self.assertEqual(self.transport.open.call_count,len(jobs[8:16]))
 
     def test_historical_bounds(self):
         for spec in (dict(pilot.VIX,day='2021-12-31'),dict(pilot.VIX,day='2026-01-01'),
@@ -100,8 +99,10 @@ class ReviewTests(unittest.TestCase):
 
     def test_account_ceiling_across_competing_plans_and_restart(self):
         directory = self.root.parent/'global'
-        with closing(AccountBudget(directory)):
-            pass
+        with closing(AccountBudget(directory)) as account:
+            with self.assertRaisesRegex(Stop,'opening balance'):
+                account.reserve('unknown',LIFETIME,1)
+            account.reconcile(self.doc['opening_balance'],'fixture')
         barrier = Barrier(2)
         registration = Lock()
         def compete(plan):
@@ -114,7 +115,7 @@ class ReviewTests(unittest.TestCase):
                     return True
                 except Stop:
                     return False
-        with patch.dict(LIFETIME,operations=2,bytes=150),ThreadPoolExecutor(2) as pool:
+        with patch.dict(LIFETIME,operations=124,bytes=37192734),ThreadPoolExecutor(2) as pool:
             self.assertEqual(sorted(pool.map(compete,('plan-a','plan-b'))),[False,True])
             with closing(AccountBudget(directory)) as budget,self.assertRaises(Stop):
                 budget.reserve('new-plan',LIFETIME,51)
@@ -128,7 +129,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(self.transport.open.call_count,1)
 
     def test_operation_ceiling_counts_interrupted_reads_across_stores(self):
-        with patch.dict(LIFETIME,operations=1):
+        with patch.dict(LIFETIME,operations=123):
             self.jobplan(pilot.VIX)
             self.transport.open.side_effect = OSError('synthetic interruption')
             with self.assertRaises(Stop):
@@ -164,40 +165,40 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(json.loads(receipt)['raw_reproducible_from_store'])
 
     def test_delayed_and_revised_economic_observation(self):
-        first = dict(dataset='macro',day=pilot.DAY,instrument='CPIAUCSL',vintage='2024-04-11',
+        first = dict(dataset='macro',day='2024-03-01',instrument='CPIAUCSL',vintage='2024-04-10',
                      published_utc='2024-04-10T13:00:00Z')
         revised = dict(first,vintage='2024-04-19',published_utc='2024-04-19T13:15:00Z')
+        for spec in (first,revised):
+            evidence = encoded(dict(spec,source_reference='synthetic release metadata'))
+            spec['publication_sha256'] = digest(evidence)
+            (self.root.parent/digest(evidence)).write_bytes(evidence)
         self.jobplan(first,revised)
         def payload(spec,value):
-            return json.dumps(dict(count=1,offset=0,observations=[dict(date=pilot.DAY,value=value,
+            return json.dumps(dict(count=1,offset=0,observations=[dict(date=spec['day'],value=value,
                               realtime_start=spec['vintage'],realtime_end=spec['vintage'])])).encode()
         self.transport.open.side_effect = [pilot.Response(payload(first,'81')),pilot.Response(payload(revised,'82'))]
         results = collect(self.root,self.plan,self.jobs,self.doc,opener=self.transport,sleep=lambda _:None,
-                          fred_key_reader=lambda:'fixture-fred-key')
+                          archive_dir=self.root.parent,fred_key_reader=lambda:'fixture-fred-key')
         self.assertEqual([r['quality'] for r in results],['candidate','candidate'])
         with sqlite3.connect(self.root/'pilot.sqlite') as conn:
             receipts = [json.loads(r[0]) for r in conn.execute('select receipt from records')]
         self.assertEqual([r['vintage_date'] for r in receipts],[first['vintage'],revised['vintage']])
-        self.assertEqual(receipts[0]['observation_period'],pilot.DAY)
+        self.assertEqual(receipts[0]['observation_period'],first['day'])
         self.assertEqual(receipts[0]['published_utc'],'2024-04-10T13:00:00+00:00')
         self.assertGreater(receipts[0]['received_utc'],receipts[0]['published_utc'])
         self.assertNotIn(b'fixture-fred-key',(self.root/'pilot.sqlite').read_bytes())
         with self.assertRaises(ValueError):
             normalize(self.jobs[1],payload(first,'81'))
 
-    def test_expired_master_and_public_macro_download(self):
-        self.jobplan(dict(dataset='contract_master',day=pilot.DAY,kind='future'),
-                     dict(dataset='macro',day='2024-12-31',instrument='NY.GDP.MKTP.KD.ZG'))
+    def test_expired_master_download_and_live_wdi_block(self):
+        self.jobplan(dict(dataset='contract_master',day=pilot.DAY,kind='future'))
+        with self.assertRaises(ValueError):
+            make_job(dict(dataset='macro',day='2024-12-31',instrument='NY.GDP.MKTP.KD.ZG'))
         row = dict(instrument_key='NSE_FO|123|09-04-2024',instrument_type='FUT',exchange='NSE',
                    underlying_key='NSE_INDEX|Nifty 50',expiry=pilot.DAY,lot_size=50,tick_size=0.05)
-        wdi = [dict(page=1,pages=1,total=1,sourceid='2'),
-               [dict(indicator=dict(id='NY.GDP.MKTP.KD.ZG'),countryiso3code='IND',date='2024',value=2.1)]]
-        self.transport.open.side_effect = [pilot.Response(json.dumps(x).encode()) for x in
-                                           (dict(status='success',data=[row]),wdi)]
-        self.assertEqual([r['quality'] for r in self.collect()],['candidate','candidate'])
-        a,b = [c.args[0] for c in self.transport.open.call_args_list]
-        self.assertIn('Authorization',a.headers)
-        self.assertNotIn('Authorization',b.headers)
+        self.transport.open.return_value = pilot.Response(json.dumps(dict(status='success',data=[row])).encode())
+        self.assertEqual(self.collect()[0]['quality'],'candidate')
+        self.assertIn('Authorization',self.transport.open.call_args.args[0].headers)
 
     def test_json_denial_and_key_echo(self):
         self.jobplan(dict(dataset='contract_master',day=pilot.DAY,kind='future'))
