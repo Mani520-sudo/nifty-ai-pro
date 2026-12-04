@@ -1,2 +1,2 @@
 -r requirements.lock
-duckdb==2.0.1
+duckdb==1.5.3
