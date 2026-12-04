@@ -1,3 +1,4 @@
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ class ReplayTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name)/'usage.sqlite'
         self.witness = Path(temp.name)/'checkpoint'
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.executescript("""CREATE TABLE fixture_identity(purpose TEXT);
             INSERT INTO fixture_identity VALUES ('synthetic-only');
             CREATE TABLE reservations(id INTEGER PRIMARY KEY, settled INTEGER);
@@ -54,6 +55,10 @@ class ReplayTests(unittest.TestCase):
 
     def test_witness_cannot_initialize_twice(self):
         with self.assertRaises(FileExistsError): initialize_witness(self.witness,self.path)
+
+    def test_incomplete_witness(self):
+        self.witness.write_bytes(self.witness.read_bytes()[:-1])
+        with self.assertRaises(Blocked): self.checked.totals()
 
     def test_real_fetch_protocol_fixture(self):
         from acquisition_adapters import make_job
