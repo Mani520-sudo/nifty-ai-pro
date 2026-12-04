@@ -8,7 +8,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import uuid4
 
 from google.protobuf.message import DecodeError
-from upstox_client.feeder.proto import MarketDataFeedV3_pb2 as schema
+from . import MarketDataFeedV3_pb2 as schema
 from websockets.sync.client import connect
 
 INDEX = 'NSE_INDEX|Nifty 50'
@@ -16,6 +16,9 @@ VIX = 'NSE_INDEX|India VIX'
 API = 'https://api.upstox.com'
 AUTHORIZE = '/v3/feed/market-data-feed/authorize'
 CONTRACT = '/v2/option/contract'
+OPTIONS = CONTRACT + '?' + urlencode({'instrument_key': INDEX})
+FUTURES = '/v2/instruments/search?' + urlencode({'query': 'NIFTY', 'exchanges': 'NSE', 'segments': 'FO',
+                                                  'instrument_types': 'FUT', 'records': 30})
 MAX_BYTES = 8 * 1024 * 1024
 
 
@@ -39,15 +42,28 @@ class Denied(ProviderError):
     pass
 
 
-def read_rest(token, path):
-    if path not in (AUTHORIZE, CONTRACT + '?' + urlencode({'instrument_key': INDEX}),
+class RateLimited(ProviderError):
+    def __init__(self, retry_after):
+        super().__init__('provider rate limit')
+        self.retry_after = retry_after
+
+
+def read_rest(token, path, guard=lambda: 10):
+    if path not in (AUTHORIZE, OPTIONS, FUTURES,
                     news_path('instrument_keys')):
         raise ProviderError('REST route outside recorder scope')
     try:
         req = Request(API + path, headers={'Authorization': 'Bearer ' + token,
                                           'Accept': 'application/json'})
-        with build_opener(NoRedirect()).open(req, timeout=10) as response:
-            raw = response.read(MAX_BYTES + 1)
+        with build_opener(NoRedirect()).open(req, timeout=min(10, guard())) as response:
+            raw = bytearray()
+            while len(raw) <= MAX_BYTES:
+                guard()
+                chunk = response.read1(min(65536, MAX_BYTES + 1 - len(raw)))
+                if not chunk:
+                    break
+                raw.extend(chunk)
+            guard()
         if len(raw) > MAX_BYTES:
             raise ProviderError('REST response exceeds size limit')
         value = json.loads(raw)
@@ -55,10 +71,12 @@ def read_rest(token, path):
             raise ProviderError('REST request unsuccessful')
         return value['data']
     except HTTPError as error:
-        if error.code in (401, 403, 402, 429):
+        if error.code == 429:
+            raise RateLimited(error.headers.get('Retry-After')) from None
+        if 300 <= error.code < 400 or error.code in (401, 403, 402):
             raise Denied('authorization, pricing or rate-limit stop') from None
         raise ProviderError('REST request failed') from None
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError):
         raise ProviderError('REST request failed') from None
 
 
@@ -71,13 +89,14 @@ def websocket_url(url, allowed_host):
     except (TypeError, ValueError):
         valid = False
     if not valid:
-        raise ProviderError('feed endpoint outside reviewed scope')
+        raise Denied('feed endpoint outside reviewed scope')
     return url
 
 
-def subscribe(url, keys):
-    socket = connect(url, proxy=None, open_timeout=10, close_timeout=2, max_size=MAX_BYTES)
+def subscribe(url, keys, guard):
+    socket = connect(url, open_timeout=min(10, guard()), close_timeout=2, max_size=MAX_BYTES)
     try:
+        guard()
         socket.send(json.dumps({'guid': str(uuid4()), 'method': 'sub',
                                 'data': {'mode': 'full', 'instrumentKeys': keys}}).encode())
     except BaseException:
@@ -102,7 +121,7 @@ def decode(raw, keys, received_ms, stale_ms):
     if batch.currentTs <= 0 or batch.type not in (schema.initial_feed, schema.live_feed, schema.market_info):
         raise ProviderError('missing feed timestamp or unknown frame type')
     if batch.type == schema.market_info:
-        if not batch.HasField('marketInfo'):
+        if batch.feeds or not batch.HasField('marketInfo'):
             raise ProviderError('missing market status')
         return batch.currentTs, 'market_status', dict(batch.marketInfo.segmentStatus), []
     if not batch.feeds:
@@ -137,15 +156,18 @@ def decode(raw, keys, received_ms, stale_ms):
         age = received_ms - batch.currentTs
         best = data.get('best', {})
         quote_fields = ('bidP', 'askP', 'bidQ', 'askQ')
-        quality = 'current'
+        quality = 'fresh_envelope'
         if age < 0 or age > stale_ms:
             quality = 'timestamp_outside_tolerance'
+        elif key in (INDEX, VIX) and data.get('ltp', 0) <= 0:
+            quality = 'missing_index_value'
         elif key not in (INDEX, VIX) and (
             any(best.get(name, 0) <= 0 for name in quote_fields) or best['bidP'] > best['askP']
         ):
             quality = 'missing_or_invalid_book'
         observations.append({'key': key, 'provider_ms': batch.currentTs, 'received_ms': received_ms,
                              'quote_timestamp': None, 'sequence': None, 'quality': quality,
+                             'book_freshness': 'unknown', 'absent_scalar_semantics': 'unknown_or_proto3_default',
                              'data': data})
     return batch.currentTs, kind, {}, observations
 

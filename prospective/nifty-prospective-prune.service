@@ -1,6 +1,7 @@
 [Unit]
 Description=Enforce prospective local retention
 ConditionPathExists=/etc/nifty-prospective/scope.json
+ConditionPathExists=/var/lib/nifty-prospective/recorder.sqlite
 
 [Service]
 Type=oneshot

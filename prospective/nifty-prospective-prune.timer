@@ -3,6 +3,7 @@ Description=Apply prospective retention at the Indian calendar boundary
 
 [Timer]
 OnCalendar=*-*-* 00:00:00 Asia/Kolkata
+OnUnitInactiveSec=15min
 Persistent=true
 Unit=nifty-prospective-prune.service
 

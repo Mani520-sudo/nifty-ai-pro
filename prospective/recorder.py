@@ -1,5 +1,6 @@
 """Session scheduling, reviewed scope, and recorder CLI."""
 import argparse
+import base64
 from datetime import date, datetime, timedelta, timezone
 from hashlib import sha256
 import json
@@ -8,15 +9,16 @@ from pathlib import Path
 import re
 import signal
 import sqlite3
-import subprocess
+import stat
 from threading import Event
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 from websockets.exceptions import WebSocketException
 
 from . import provider
-from .store import Halt, Journal, canonical, private_directory
+from .controls import code_digest, digest, retry_time, store_identity, sync_clock
+from .store import Halt, SessionStop, Journal, canonical, private_directory
 
 IST = ZoneInfo('Asia/Kolkata')
 PERMISSIONS = ('read_only', 'account_entitlement', 'local_capture', 'retention', 'independent_review')
@@ -59,6 +61,11 @@ def settings(root):
 
 def approval(root, scope, now):
     review = load(root / 'approval.json')
+    if (parse_time(review['expires_at']) - parse_time(review['approved_at']) > timedelta(days=30)
+            or review.get('code_sha256') != code_digest() or not review.get('rights_id')
+            or review.get('raw_frames') is not True
+            or (scope.get('news') is not None and review.get('news_metadata') is not True)):
+        raise Halt('approval scope, code, permissions or lifetime invalid')
     machine = Path('/etc/machine-id').read_text().strip()
     if (review['scope_sha256'] != sha256(canonical(scope)).hexdigest()
             or not machine or review['machine_sha256'] != sha256(machine.encode()).hexdigest()
@@ -73,6 +80,8 @@ def approval(root, scope, now):
 
 def sessions(scope):
     windows = []
+    if not scope.get('sessions'):
+        raise Halt('reviewed calendar unavailable')
     for day, bounds in scope['sessions'].items():
         date.fromisoformat(day)
         opening, closing = map(parse_time, bounds)
@@ -88,6 +97,8 @@ def sessions(scope):
 
 
 def contract_master(scope, day):
+    if day not in scope.get('masters', {}):
+        raise SessionStop('reviewed daily master missing')
     master = scope['masters'][day]
     if not isinstance(master['source'], str) or not master['source'].strip():
         raise Halt('point-in-time master evidence required')
@@ -117,30 +128,27 @@ def contract_master(scope, day):
     return master, [provider.INDEX, provider.VIX, *keys]
 
 
-def verify_options(rows, published):
+def verify_contracts(rows, published, futures=False):
     if not isinstance(published, list):
         raise Halt('invalid REST contract master')
     observed = {row['instrument_key']: row for row in published}
-    names = ('instrument_type', 'expiry', 'strike_price', 'lot_size', 'segment', 'underlying_key')
+    if len(observed) != len(published):
+        raise Halt('ambiguous contract identity')
+    names = ('instrument_type', 'expiry', 'lot_size', 'segment', 'underlying_key')
+    if not futures:
+        names += ('strike_price',)
     for row in rows:
-        if row['instrument_type'] == 'FUT':
+        if (row['instrument_type'] == 'FUT') != futures:
             continue
         remote = observed.get(row['instrument_key'], {})
         if any(remote.get(name) != row[name] for name in names):
-            raise Halt('approved option identity differs from current REST master')
-
-
-def sync_clock():
-    result = subprocess.run(['timedatectl', 'show', '--property=NTPSynchronized', '--value'],
-                            check=False, capture_output=True, timeout=5, text=True)
-    if result.returncode or result.stdout.strip() != 'yes':
-        raise Halt('system clock synchronization unconfirmed')
+            raise Halt('approved contract identity differs from current REST master')
 
 
 def read_token():
     directory = Path(os.environ['CREDENTIALS_DIRECTORY'])
     path = directory / 'upstox_token'
-    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+    if path.is_symlink() or not stat.S_ISREG(path.lstat().st_mode) or path.stat().st_mode & 0o077 or path.stat().st_uid != os.geteuid():
         raise Halt('protected systemd credential required')
     with path.open('r', encoding='ascii') as stream:
         token = stream.read(8193).strip()
@@ -150,12 +158,25 @@ def read_token():
 
 
 class Capture:
-    def __init__(self, journal, day, keys, stale_ms):
+    def __init__(self, journal, day, keys, stale_ms, provenance=None):
         self.journal = journal
         self.day = day
         self.keys = frozenset(keys)
         self.stale_ms = stale_ms
+        self.provenance = provenance or {'source': 'synthetic'}
+        self.reset()
+
+    def reset(self):
         self.previous_server_ms = None
+        self.snapshots = set()
+        self.last_seen = {}
+        self.reported = set()
+
+    def missing(self, now_ms, connected_ms):
+        for key in self.keys - self.reported:
+            if now_ms - self.last_seen.get(key, connected_ms) > self.stale_ms:
+                self.record_gap('instrument_silent', now_ms, key=key, awaiting_snapshot=key not in self.snapshots)
+                self.reported.add(key)
 
     def record_gap(self, reason, received_ms, **details):
         self.journal.write(self.day, 'gap', received_ms,
@@ -167,124 +188,298 @@ class Capture:
         except provider.ProviderError:
             self.record_gap('malformed_or_out_of_scope', received_ms)
             return False
+        raw_hash = sha256(raw).hexdigest()
+        payload = {'raw_base64': base64.b64encode(raw).decode(), 'raw_sha256': raw_hash,
+                   'schema_sha256': sha256(provider.schema.DESCRIPTOR.serialized_pb).hexdigest(),
+                   'provider_ms': timestamp, 'received_ms': received_ms, 'status': status,
+                   'observations': rows, 'provenance': self.provenance}
+        inserted = self.journal.write(self.day, kind, received_ms, payload, identity=raw_hash)
+        if not inserted:
+            # A fresh resubscription snapshot can establish baseline state again.
+            # Only a subsequent distinct usable frame advances the health timer.
+            if kind == 'snapshot' and (self.previous_server_ms is None or timestamp >= self.previous_server_ms):
+                self.snapshots.update(row['key'] for row in rows if row['quality'] == 'fresh_envelope')
+            return False
         previous = self.previous_server_ms
         if previous is not None and (timestamp < previous or timestamp - previous > self.stale_ms):
-            self.record_gap('provider_timestamp_discontinuity', received_ms,
-                            previous_provider_ms=previous, provider_ms=timestamp)
+            self.record_gap('provider_timestamp_discontinuity', received_ms, previous_provider_ms=previous)
+        if previous is not None and timestamp < previous:
+            return False
         self.previous_server_ms = timestamp
-        # Frame identity excludes local receipt time. A retransmission keeps the first receipt.
-        observations = [{key: value for key, value in row.items()
-                         if key not in ('received_ms', 'quality')} for row in rows]
-        return self.journal.write(self.day, kind, received_ms,
-                                  {'provider_ms': timestamp, 'received_ms': received_ms,
-                                   'status': status, 'observations': rows},
-                                  identity=[timestamp, status, observations])
+        healthy = False
+        for row in rows:
+            key = row['key']
+            if row['quality'] != 'fresh_envelope':
+                continue
+            if kind == 'snapshot':
+                self.snapshots.add(key)
+            if key in self.snapshots:
+                self.last_seen[key] = received_ms
+                self.reported.discard(key)
+                healthy = True
+        return healthy
+
+
+def checkpoints(scope, opening, day):
+    preflight = opening.astimezone(IST).replace(hour=9, minute=0, second=0, microsecond=0)
+    if preflight >= opening:
+        raise SessionStop('exceptional opening requires reviewed preflight schedule')
+    news = scope.get('news')
+    slots = []
+    if news is not None:
+        if not news.get('rights_evidence') or news.get('category') != 'instrument_keys':
+            raise Halt('news scope lacks approved metadata rights')
+        start = parse_time(news['start_by_day'][day])
+        eight = preflight.replace(hour=8)
+        if not preflight - timedelta(days=1) < start <= eight:
+            raise Halt('invalid overnight news window')
+        step = timedelta(minutes=integer(news, 'interval_minutes', 5, 240))
+        tick = start
+        while tick < preflight - timedelta(minutes=1):
+            slots.append(tick)
+            tick += step
+        slots.append(eight)
+    return sorted(set(slots)), preflight
+
+
+def record_news(journal, day, items, received, news):
+    if not isinstance(news.get('publisher_hosts'), list) or not news['publisher_hosts']:
+        raise Halt('reviewed news source hosts required')
+    if not isinstance(items, list) or len(items) > 10:
+        raise Halt('unexpected news page')
+    for item in items:
+        url = urlsplit(item['article_link'])
+        if (url.scheme != 'https' or url.hostname not in news['publisher_hosts'] or url.username
+                or url.password or url.port not in (None, 443)):
+            continue
+        link = 'https://' + url.hostname + url.path
+        published = parse_time(item['published_time'])
+        if epoch(published) > received:
+            continue
+        metadata = {'source': 'upstox_news', 'url': link, 'published_time': published.isoformat(),
+                    'rights_id': news['rights_evidence'], 'entities': None, 'parent': None, 'revision': None}
+        for field in ('entities', 'parent', 'revision'):
+            if field in news.get('licensed_fields', []) and field in item:
+                metadata[field] = item[field]
+        journal.write(day, 'news_metadata', received, metadata, identity=metadata)
+
+
+def wait_until(target, stop, clock, maintain=None):
+    while not stop.is_set() and clock() < target:
+        if maintain is not None:
+            maintain()
+        stop.wait(min(30, max(0, (target-clock()).total_seconds())))
 
 
 def collect(root, scope, opening, closing, day, stop, *, clock=instant,
-            rest=provider.read_rest, dial=provider.subscribe, clock_check=sync_clock, token_reader=read_token, controls=None):
+            rest=provider.read_rest, dial=provider.subscribe, clock_check=sync_clock,
+            token_reader=read_token, controls=None):
+    controls = controls or root
+    expires = approval(controls, scope, clock())
+    review = load(controls / 'approval.json')
+    review_id = digest(review)
     master, keys = contract_master(scope, day)
-    rest_cap = integer(scope, 'max_rest_requests', 2, 100)
-    connections = integer(scope, 'max_connections', 1, 20)
-    stale_ms = integer(scope, 'stale_ms', 100, 120000)
-    retention = integer(scope, 'retention_days', 1, 365)
+    slots, preflight = checkpoints(scope, opening, day)
+    deadline = min(closing, expires)
+    data_start = min([preflight, *slots])
     host = scope['feed_host']
     if not re.fullmatch(r'[a-z0-9.-]+\.upstox\.com', host):
         raise Halt('reviewed Upstox feed hostname required')
-    expires = approval(controls or root, scope, clock())
-    deadline = min(closing, expires)
-    active = lambda: not stop.is_set() and opening <= clock() < deadline
-    if not active():
-        return
-    clock_check()
-    with Journal(root, integer(scope, 'max_disk_bytes', 16 * 1024**2, 100 * 1024**3)) as journal:
-        journal.prune((date.fromisoformat(day) - timedelta(days=retention - 1)).isoformat())
-        capture = Capture(journal, day, keys, stale_ms)
-        previous = journal.latest(day)
-        if previous is not None:
-            capture.record_gap('process_restarted', epoch(clock()), last_receipt_ms=previous)
+    caps = {'REST': integer(scope, 'max_rest_requests', 2, 100),
+            'connection': integer(scope, 'max_connections', 1, 20)}
+    lifetime = {key: integer(scope['lifetime_limits'], key, 1, 100000) for key in caps}
+    stale_ms = integer(scope, 'stale_ms', 100, 120000)
+    clock_limit = integer(scope, 'clock_tolerance_ms', 1, 5000)
+    retention = integer(scope, 'retention_days', 1, 365)
+    revoked = Path('/etc/nifty-prospective/REVOKED')
+
+    def guard():
+        if revoked.exists():
+            raise Halt('local approval revoked')
+        if stop.is_set() or clock() >= deadline or clock() < data_start:
+            raise SessionStop('outside authorized session or approval interval')
+        return max(0.001, (deadline - clock()).total_seconds())
+
+    def measure():
+        sample = clock_check()
+        if abs(sample['offset_ms']) + sample['uncertainty_ms'] > clock_limit:
+            raise SessionStop('clock exceeds reviewed uncertainty limit')
+        return sample
+
+    guard()
+    provenance = {'source': 'upstox_v3', 'schema': 'MarketDataFeedV3.proto (SDK 2.31.0)',
+                  'rights_id': review['rights_id'], 'approval_sha256': review_id,
+                  'scope_sha256': digest(scope), 'master_sha256': digest(master),
+                  'code_sha256': review['code_sha256'], 'clock': measure()}
+    with Journal(root, integer(scope, 'max_disk_bytes', 16*1024**2, 100*1024**3),
+                 store_id=store_identity(scope)) as journal:
+        stops = dict(journal.db.execute('SELECT kind,value FROM stops'))
+        if stops.get('denied') == review_id:
+            raise Halt('provider denial requires new independent review')
+        if float(stops.get('resume_after', 0)) > clock().timestamp() or stops.get('limited_day') == day:
+            raise SessionStop('provider rate-limit cooldown')
+        journal.register_retention(day, retention)
+        last_prune = None
+
+        def maintain():
+            nonlocal last_prune
+            today = clock().astimezone(IST).date()
+            if today != last_prune:
+                journal.prune_reviewed(today)
+                last_prune = today
+        maintain()
+        capture = Capture(journal, day, keys, stale_ms, provenance)
         token = token_reader()
-        contracts_verified = False
-        backoff = 2
-        while active():
-            clock_check()
+
+        def request(path):
+            guard()
+            provenance['clock'] = measure()
+            journal.spend(clock().astimezone(IST).date().isoformat(), 'REST', caps['REST'], lifetime['REST'])
+            guard()
             try:
-                if not contracts_verified:
-                    journal.spend(day, 'REST', rest_cap)
-                    published = rest(token, provider.CONTRACT + '?' + urlencode({'instrument_key': provider.INDEX}))
-                    verify_options(master['contracts'], published)
-                    journal.write(day, 'master', epoch(clock()), master, identity=master)
-                    news = scope.get('news')
-                    if news is not None and active():
-                        if not isinstance(news.get('rights_evidence'), str) or not news['rights_evidence'].strip():
-                            raise Halt('separate news metadata rights evidence required')
-                        path = provider.news_path(news['category'])
-                        journal.spend(day, 'REST', rest_cap)
-                        items = rest(token, path)
-                        received = epoch(clock())
-                        if not isinstance(items, list):
-                            raise Halt('unrecognized news response')
-                        for item in items:
-                            published_at = item['published_time']
-                            link = item['article_link']
-                            if not isinstance(published_at, (str, int)) or not isinstance(link, str) or not link:
-                                raise Halt('invalid news item metadata')
-                            metadata = {'published_time': published_at,
-                                        'link_sha256': sha256(link.encode()).hexdigest()}
-                            journal.write(day, 'news_metadata', received, metadata, identity=metadata)
-                    contracts_verified = True
-                if not active():
-                    return
-                journal.spend(day, 'REST', rest_cap)
-                authorization = rest(token, provider.AUTHORIZE)
-                url = provider.websocket_url(authorization.get('authorized_redirect_uri') or authorization.get('authorizedRedirectUri'), host)
-                if not active():
-                    return
-                journal.spend(day, 'connection', connections)
-                with dial(url, keys) as socket:
+                result = rest(token, path, guard)
+            except provider.Denied:
+                journal.stop('denied', review_id)
+                raise Halt('provider refused access or pricing') from None
+            except provider.RateLimited as error:
+                journal.stop('limited_day', day)
+                try:
+                    resume = retry_time(clock(), error.retry_after)
+                except Halt:
+                    journal.stop('denied', review_id)
+                    raise
+                journal.stop('resume_after', str(resume))
+                raise SessionStop('provider rate-limit cooldown') from None
+            guard()
+            return result
+
+        for slot in slots:
+            wait_until(slot, stop, clock, maintain)
+            guard()
+            if clock() >= min(slot + timedelta(minutes=1), preflight):
+                capture.record_gap('news_checkpoint_missed', epoch(clock()), scheduled=slot.isoformat())
+                continue
+            if journal.write(day, 'news_attempt', epoch(clock()), {'slot': slot.isoformat()}, identity=slot.isoformat()):
+                try:
+                    items = request(provider.news_path(scope['news']['category']))
+                    news_day = clock().astimezone(IST).date().isoformat()
+                    journal.register_retention(news_day, retention)
+                    record_news(journal, news_day, items, epoch(clock()), scope['news'])
+                except provider.ProviderError:
+                    capture.record_gap('news_request_failed', epoch(clock()), scheduled=slot.isoformat())
+
+        wait_until(preflight, stop, clock, maintain)
+        guard()
+        if parse_time(master['as_of']) > clock():
+            raise SessionStop('dated master unavailable at preflight')
+        for path, futures in ((provider.OPTIONS, False), (provider.FUTURES, True)):
+            for attempt in range(3):
+                try:
+                    published = request(path)
+                    verify_contracts(master['contracts'], published, futures)
+                    break
+                except provider.ProviderError:
+                    if attempt == 2:
+                        raise SessionStop('contract verification unavailable') from None
+                    stop.wait(2 ** attempt)
+        journal.write(day, 'master', epoch(clock()), master, identity=master)
+        journal.write(day, 'preflight', epoch(clock()), provenance, identity=[day, review_id])
+        wait_until(opening, stop, clock, maintain)
+        guard()
+        last_receipt = journal.latest(day)
+        if last_receipt is not None:
+            capture.record_gap('process_restarted', epoch(clock()), last_receipt_ms=last_receipt)
+        backoff = 2
+        while clock() < deadline and not stop.is_set():
+            guard()
+            provenance['clock'] = measure()
+            try:
+                authorization = request(provider.AUTHORIZE)
+                url = provider.websocket_url(authorization.get('authorized_redirect_uri')
+                                             or authorization.get('authorizedRedirectUri'), host)
+                journal.spend(day, 'connection', caps['connection'], lifetime['connection'])
+                guard()
+                def market_guard():
+                    remaining = guard()
+                    if clock() < opening:
+                        raise SessionStop('outside exchange window')
+                    return remaining
+                market_guard()
+                with dial(url, keys, market_guard) as socket:
+                    capture.reset()
+                    connected = epoch(clock())
+                    capture.record_gap('awaiting_connection_snapshot', connected, instruments=keys)
                     last = time.monotonic()
                     clock_due = last + 30
-                    while active():
-                        current = time.monotonic()
-                        if current >= clock_due:
-                            clock_check()
-                            clock_due = current + 30
+                    while clock() < deadline and not stop.is_set():
+                        market_guard()
+                        now = time.monotonic()
+                        if now >= clock_due:
+                            provenance['clock'] = measure()
+                            clock_due = now + 30
+                        capture.missing(epoch(clock()), connected)
+                        if now - last > max(15, stale_ms / 1000):
+                            raise provider.ProviderError('no usable feed')
                         try:
-                            raw = socket.recv(timeout=min(1, max(0.01, (deadline - clock()).total_seconds())))
+                            raw = socket.recv(timeout=min(1, max(0.01, (deadline-clock()).total_seconds())))
                         except TimeoutError:
-                            if time.monotonic() - last > max(15, stale_ms / 1000):
-                                raise provider.ProviderError('feed idle')
                             continue
-                        if active() and capture.accept(raw, epoch(clock())):
+                        market_guard()
+                        if capture.accept(raw, epoch(clock())):
                             last = time.monotonic()
                             backoff = 2
-                        elif time.monotonic() - last > max(15, stale_ms / 1000):
-                            raise provider.ProviderError('no usable feed')
             except provider.Denied:
-                raise Halt('provider access or rate-limit stop') from None
-            except Halt:
-                raise
-            except (provider.ProviderError, OSError, WebSocketException):
+                journal.stop('denied', review_id)
+                raise Halt('feed endpoint outside authorization') from None
+            except (provider.ProviderError, OSError, WebSocketException) as error:
+                response = getattr(error, 'response', None)
+                status = getattr(response, 'status_code', None)
+                if status in (401, 402, 403):
+                    journal.stop('denied', review_id)
+                    raise Halt('WebSocket authorization refused') from None
+                if status == 429:
+                    journal.stop('limited_day', day)
+                    try:
+                        resume = retry_time(clock(), response.headers.get('Retry-After'))
+                    except Halt:
+                        journal.stop('denied', review_id)
+                        raise
+                    journal.stop('resume_after', str(resume))
+                    raise SessionStop('WebSocket rate-limit cooldown') from None
                 capture.record_gap('transport_interrupted', epoch(clock()))
-                capture.previous_server_ms = None
-                stop.wait(min(backoff, max(0, (deadline - clock()).total_seconds())))
+                stop.wait(min(backoff, max(0, (deadline-clock()).total_seconds())))
                 backoff = min(backoff * 2, 60)
 
 
+def scheduled(root, controls, scope, stop, *, clock=instant, capture=collect):
+    for opening, closing, day in sessions(scope):
+        try:
+            slots, preflight = checkpoints(scope, opening, day)
+            wait_until(min([preflight, *slots]), stop, clock)
+            if stop.is_set():
+                break
+            if clock() < closing:
+                capture(root, scope, opening, closing, day, stop, controls=controls, clock=clock)
+        except SessionStop as exc:
+            print(f'{day} session stopped: {exc}', flush=True)
+
+
+def verify_custody(directory, owner):
+    if directory.is_symlink() or directory.stat().st_uid != owner or directory.stat().st_mode & 0o022:
+        raise Halt('unsafe administrator control directory')
+    for name in ('approval.json', 'scope.json', 'upstox_token'):
+        info = (directory / name).lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != owner or info.st_mode & 0o077:
+            raise Halt('unsafe administrator control file')
+
+
 def run(root):
+    verify_custody(Path('/etc/nifty-prospective'), 0)
     controls = Path(os.environ['CREDENTIALS_DIRECTORY'])
-    scope = settings(controls)
-    windows = sessions(scope)
     stop = Event()
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, lambda *_: stop.set())
-    for opening, closing, day in windows:
-        while not stop.is_set() and instant() < opening:
-            stop.wait(min(30, max(0, (opening - instant()).total_seconds())))
-        if stop.is_set():
-            break
-        if instant() < closing:
-            collect(root, scope, opening, closing, day, stop, controls=controls)
+    scheduled(root, controls, settings(controls), stop)
 
 
 def replay(root, source):
@@ -307,7 +502,7 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--root', type=Path, required=True)
-    parser.add_argument('action', choices=('run', 'status', 'dry-run', 'replay', 'prune'))
+    parser.add_argument('action', choices=('run', 'status', 'dry-run', 'replay', 'prune', 'provision'))
     parser.add_argument('--synthetic-file', type=Path)
     args = parser.parse_args()
     try:
@@ -315,13 +510,16 @@ def main():
         root = private_directory(root_path)
         if args.action == 'run':
             run(root)
-        elif args.action == 'prune':
-            scope = settings(Path(os.environ['CREDENTIALS_DIRECTORY']))
-            days = integer(scope, 'retention_days', 1, 365)
-            cutoff = instant().astimezone(IST).date() - timedelta(days=days-1)
-            if (root / 'recorder.sqlite').exists():
-                with Journal(root, integer(scope, 'max_disk_bytes', 16 * 1024**2, 100 * 1024**3)) as journal:
-                    journal.prune(cutoff.isoformat())
+        elif args.action in ('prune', 'provision'):
+            controls = Path(os.environ['CREDENTIALS_DIRECTORY'])
+            scope = settings(controls)
+            provision = args.action == 'provision'
+            if provision:
+                approval(controls, scope, instant())
+            with Journal(root, integer(scope, 'max_disk_bytes', 16*1024**2, 100*1024**3),
+                         store_id=store_identity(scope), provision=provision, maintenance=not provision) as journal:
+                if not provision:
+                    journal.prune_reviewed(instant().astimezone(IST).date())
         elif args.action == 'status':
             database = root / 'recorder.sqlite'
             if database.is_file():

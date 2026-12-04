@@ -38,7 +38,8 @@ def scope():
     return dict(masters={DAY: dict(source='synthetic fixture', as_of='2000-01-03T08:00:00+05:30', contracts=contracts)},
                 sessions={DAY: ['2000-01-03T09:15:00+05:30', '2000-01-03T15:30:00+05:30']},
                 calendar_evidence='synthetic calendar', max_subscriptions=5, max_connections=2,
-                max_rest_requests=4, retention_days=1, stale_ms=1000, max_disk_bytes=CAP,
+                max_rest_requests=8, clock_tolerance_ms=200,
+                store_id='fb4ffaf1-bf3c-445d-98ad-1d789235d422', lifetime_limits={'REST': 12, 'connection': 4}, retention_days=1, stale_ms=1000, max_disk_bytes=CAP,
                 feed_host='fixture.upstox.com')
 
 
@@ -51,7 +52,7 @@ class RecorderTests(unittest.TestCase):
     def test_book_and_missing_fields(self):
         packet = frame()
         row, = p.decode(packet.SerializeToString(), {'NSE_FO|1'}, MS, 1000)[3]
-        self.assertEqual(row['quality'], 'current')
+        self.assertEqual(row['quality'], 'fresh_envelope')
         self.assertEqual(row['data']['best']['bidQ'], 10)
         self.assertEqual(row['data']['greeks'], {'delta': 0.5})
         self.assertNotIn('oi', row['data'])
@@ -74,14 +75,16 @@ class RecorderTests(unittest.TestCase):
         self.assertEqual(r.replay(self.root, source), {'gap': 1, 'update': 1})
 
     def test_restart_and_atomic_checkpoint(self):
+        pkt = frame()
+        pkt.type = p.schema.initial_feed
         with Journal(self.root, CAP) as j:
-            self.assertTrue(r.Capture(j, DAY, ['NSE_FO|1'], 1000).accept(frame().SerializeToString(), MS))
+            self.assertTrue(r.Capture(j, DAY, ['NSE_FO|1'], 1000).accept(pkt.SerializeToString(), MS))
             j.spend(DAY, 'REST', 1)
         child = "import sqlite3,os,sys; db=sqlite3.connect(sys.argv[1]); db.execute('DELETE FROM events'); os._exit(17)"
         self.assertEqual(subprocess.run([sys.executable, '-c', child, self.root/'recorder.sqlite']).returncode, 17)
         with Journal(self.root, CAP) as j:
             self.assertEqual(j.latest(DAY), MS)
-            self.assertFalse(r.Capture(j, DAY, ['NSE_FO|1'], 1000).accept(frame().SerializeToString(), MS+1))
+            self.assertFalse(r.Capture(j, DAY, ['NSE_FO|1'], 1000).accept(pkt.SerializeToString(), MS+1))
             with self.assertRaises(Halt):
                 j.spend(DAY, 'REST', 1)
             self.assertEqual(j.db.execute('PRAGMA integrity_check').fetchone(), ('ok',))
@@ -116,10 +119,16 @@ class RecorderTests(unittest.TestCase):
 
     def test_disconnect_reconnect_news_then_stop(self):
         s = scope()
-        s['news'] = dict(category='instrument_keys', rights_evidence='synthetic fixture')
+        s['news'] = dict(category='instrument_keys', rights_evidence='synthetic fixture',
+                         start_by_day={DAY: DAY+'T08:00:00+05:30'}, interval_minutes=60,
+                         publisher_hosts=['example.invalid'])
         opening, closing, day = r.sessions(s)[0]
+        now = [opening - timedelta(minutes=75)]
         stop = Mock()
         stop.is_set.return_value = False
+        def advance(seconds):
+            now[0] += timedelta(seconds=seconds)
+        stop.wait.side_effect = advance
         socket = MagicMock()
         def receive(timeout):
             stop.is_set.return_value = True
@@ -127,26 +136,33 @@ class RecorderTests(unittest.TestCase):
         socket.__enter__.return_value.recv.side_effect = receive
         dial = Mock(side_effect=[OSError('fixture-secret'), socket])
         authorization = {'authorized_redirect_uri': 'wss://fixture.upstox.com/path?fixture=yes'}
-        rest = Mock(side_effect=[s['masters'][day]['contracts'],
-                                 [dict(published_time='2000-01-03T09:15:00+05:30',
+        rest = Mock(side_effect=[[dict(published_time=DAY+'T07:15:00+05:30',
                                        article_link='https://example.invalid/item', summary='omit')],
+                                 s['masters'][day]['contracts'], s['masters'][day]['contracts'],
                                  authorization, authorization])
-        with patch.object(r, 'approval', return_value=closing):
-            r.collect(self.root, s, opening, closing, day, stop, clock=lambda: opening,
-                      rest=rest, dial=dial, clock_check=Mock(), token_reader=lambda: 'fixture-secret')
+        with Journal(self.root, CAP, store_id=s['store_id'], provision=True):
+            pass
+        with patch.object(r, 'approval', return_value=closing), patch.object(r, 'load', return_value={
+                'rights_id': 'synthetic', 'code_sha256':'synthetic'}), self.assertRaises(r.SessionStop):
+            r.collect(self.root, s, opening, closing, day, stop, clock=lambda: now[0],
+                      rest=rest, dial=dial, clock_check=lambda: {'offset_ms': 0, 'uncertainty_ms': 1},
+                      token_reader=lambda: 'fixture-secret')
         self.assertEqual(dial.call_count, 2)
         with Journal(self.root, CAP) as j:
             events = dict(j.db.execute('SELECT kind,payload FROM events'))
-            self.assertIn('transport_interrupted', gzip.decompress(events['gap']).decode())
+            gaps = [gzip.decompress(row[0]).decode() for row in j.db.execute("SELECT payload FROM events WHERE kind='gap'")]
+            self.assertTrue(any('transport_interrupted' in gap for gap in gaps))
             self.assertNotIn('fixture-secret', gzip.decompress(events['gap']).decode())
-            self.assertEqual(set(json.loads(gzip.decompress(events['news_metadata']))),
-                             {'link_sha256','published_time'})
-            self.assertEqual(j.db.execute("SELECT count FROM budgets WHERE kind='REST'").fetchone(), (4,))
+            news = json.loads(gzip.decompress(events['news_metadata']))
+            self.assertEqual(news['url'], 'https://example.invalid/item')
+            self.assertNotIn('summary', news)
+            self.assertEqual(j.db.execute("SELECT count FROM budgets WHERE kind='REST'").fetchone(), (5,))
 
     def test_master_conflict_and_purge(self):
         with Journal(self.root, CAP) as j:
             j.write(DAY, 'master', MS, {'key': 1})
             with self.assertRaises(Halt):
                 j.write(DAY, 'master', MS, {'key': 2})
-            j.prune('2000-01-04')
+            j.register_retention(DAY, 1)
+            j.prune_reviewed(r.date(2000,1,4))
             self.assertEqual(j.db.execute('SELECT COUNT(*) FROM events').fetchone(), (0,))
