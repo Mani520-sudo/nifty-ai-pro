@@ -43,11 +43,12 @@ Do not train models using uncertified data.
 
 NEXT TASK:
 
-Independently review the consolidated acquisition pilot and source inventory.
-The cloud implementation covers 24 inventory groups and 15 partial adapter
-selectors, with four bounded download routes and eleven local archive import
-selectors. The 17 new synthetic tests passed. Full discovery ran 138 tests
-and reported 60 errors involving missing historical repository evidence.
-See ACQUISITION_READINESS_REPORT.md for the breakdown and ACQUISITION_PLAN.md
-for personal-laptop operation. Actual source entitlement, product-specific
-rights, costs, historical coverage and independent approval remain BLOCKED.
+Independently review the PR #1 corrections. Of 24 dataset selectors, 19 have
+partial or complete adapters, 13 support HTTP and 15 accept reviewed archives.
+The consolidated runner supports ranged plans, separate observation/vintage
+dates, reviewed batch or campaign execution, and cumulative account budgets.
+All 34 acquisition regressions passed. Full discovery ran 155 tests and
+reported 60 historical-evidence errors. MISSING_FILES.md lists the named
+restoration dependencies. ACQUISITION_READINESS_REPORT.md records the
+disposition and ACQUISITION_PLAN.md describes personal-laptop operation.
+Actual source rights, entitlement, coverage and merge approval remain BLOCKED.

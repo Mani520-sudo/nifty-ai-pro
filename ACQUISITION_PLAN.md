@@ -1,32 +1,65 @@
-# Consolidated acquisition plan
+# Consolidated historical acquisition
 
-Use Python 3.12 in a private virtual environment and install with `python -m pip install -r requirements-acquisition.txt`. This includes the existing numerical lock and the DuckDB version used for synthetic validation. The historical warehouse needs its own authentic original lock for provenance.
+Install Python 3.12 dependencies on the personal laptop with `python -m pip install -r requirements-acquisition.txt`. Use `python acquisition.py --dry-run` to list all 24 dataset decisions and their download/import capabilities. The workflow uses no paid services by default.
 
-1. Preserve existing NIFTY history. Reconcile the original approval digest and reference upstream rights on the personal machine. Keep 2022/23 discrepancies quarantined. The existing warehouse remains the index system of record.
-2. Select a small pilot from the 24-group inventory. This runner admits a dated India VIX NSE daily file or an Upstox session of constituent equity, expired CE/PE or dated futures candles. Other groups stay blocked until the review establishes a route, fields and rights. No new bulk dispatch is enabled. Historical date bounds for this development pilot are 2022–25.
-3. Supply a private JSON manifest with a `jobs` array (1–8 unique routes). Each job takes `dataset`, `day` (ISO), and the fields described below. Place a new empty owner-only directory outside the checkout on the personal laptop. The plan fingerprint binds this path, implementation, limits and exact jobs. Dry-run is offline and reads only the supplied manifest and source files.
+## Plan once and resume by batch
 
-| dataset | Additional job fields |
-|---|---|
-|india_vix|none; one named EOD observation from NSE|
-|constituent|instrument (NSE_EQ pipe ISIN), minutes (1 or 5), master_sha256 (dated membership and identity evidence)|
-|expired_option, expired_future|instrument (full NSE_FO expired key), minutes, master_sha256, expiry (ISO), lot (positive integer). Options also require side (CE or PE) and strike (positive decimal string).|
-|contract_master|kind (option or future), day (historical expiry), archive_sha256 of privately retained U3 response|
-|institutional_flows, corporate_actions|day and archive_sha256 of a reviewed NSE daily FII/FPI and DII cash-activity JSON array or a single ex-date corporate-action array. Reported units and segment require review. Announcement time, adjusted prices and historical membership cannot be inferred from ex-date.|
-|macro|instrument (FP.CPI.TOTL.ZG or NY.GDP.MKTP.KD.ZG), day (December 31 of observation year), archive_sha256 of one World Development Indicators response|
-|fx, crude|instrument (DEXINUS or DCOILBRENTEU respectively), day, archive_sha256 of the exact single-day ALFRED/FRED response at the requested vintage|
-|global_indices, gold|Same dated FRED archive contract. Series SP500 or NIKKEI225 for index levels; GOLDAMGBD228NLBM for London AM fixing. Listing a series does not establish its distribution rights or continued availability.|
-|rbi, historical_news, corporate_announcements|day and archive_sha256 of a reviewed, single-session official RSS 2.0 archive. RBI press-release metadata or NSE announcement metadata only. Publication time and private receipt are distinct. The database stores title, official link, publication time and original digest. Retain original authorized bytes separately. Mixed-day feeds and duplicate links go to quarantine.|
+Use an absolute 0700 owner-only store directory outside the checkout. A manifest accepts explicit `jobs`, deterministic `schedules`, or both. Dates are inclusive from 2022-01-01 through 2025-12-31. A schedule supplies `from`, `through`, `cadence` (daily, cash_sessions or year_ends) and a job template. Templates expand in date order after the explicit jobs. Archive imports require individually reviewed hashes. Use the dated membership/contract master applicable to each range.
 
-For imports, keep the approved single-response bytes under their SHA-256 filename beside the approval file. The reviewer must verify the originating query and digest together. FRED observation records omit the series ID. Its reviewed query/response association is essential. Never save an API key in the manifest, response or approval. An import reads up to 128 KiB plus a size probe and consumes zero HTTP attempts. Archive retrieval and original permissions are the custodian's responsibility. Annual and date-level observations carry receipt-time availability and remain unsuitable for historical intraday replay without finer publication evidence.
+Example planning input, containing no data or authorization:
 
-For candle jobs, the dated evidence file is a reviewed JSON record named by master_sha256 beside the approval. It includes universe ("NIFTY 50"), source_reference, valid_from, valid_through, first_known_utc, dataset, instrument and all applicable expiry, lot, side and strike fields. Retain the original dated source privately. The runner compares the checksum, fields, validity interval and first-known instant before credential input. Derivatives require separate evidence that the day's derivatives schedule matches the reviewed grid. Cases with different segments or schedules stay blocked.
+```json
+{
+  "limits": {"operations": 60, "bytes": 8388608},
+  "schedules": [{
+    "from": "2024-04-01", "through": "2024-04-30",
+    "cadence": "cash_sessions", "template": {"dataset": "india_vix"}
+  }]
+}
+```
 
-An offline example manifest is `{"jobs":[{"dataset":"india_vix","day":"2024-04-09"}]}`. It contains no authorization or market observations.
+Run `python acquisition.py --dry-run --manifest PLAN --store STORE`. The output includes exact routes, ordered job specifications, implementation and plan digests, per-source scope digests, batch count and upper bounds. A 50,000-job planning limit bounds memory. A large plan describes demand even when its execution budget cannot fund every job.
 
-For a dry-run without any private inputs use `python acquisition.py --dry-run` to print the dataset inventory. With a private manifest use `python acquisition.py --dry-run --manifest PLAN --store STORE`. Provide the exact printed digest to the independent reviewer. The reviewer must compare actual dated master evidence to each route and check historical coverage, clock convention, interval, membership or contract details and segment-specific calendar. Attach source material locally by hash.
+An independent reviewer checks each exact route, requested dates, product entitlement, original evidence, permission to automate/download or import, retention, research use, timestamp definitions and zero incremental cost. Review all columns in DATA_SOURCES.md. The existing approval contract requires plan_sha256, reviewer, issued_utc, expires_utc (maximum 30 days), independent_review_approved, calendar_and_exceptions_reviewed, local_only and integer incremental_inr of zero. Each entry in permissions, keyed by provider, needs evidence, rights_id, bulk_local_use, entitlement, retention, personal_research, coverage, timestamp_semantics and the exact printed scope_sha256 for that source. This digest binds dataset, normalized route and the hash of every approved job specification, including private import digests. Confirmation of rights or fees for one product cannot be reused for an altered product list.
 
-4. The source approval uses the existing `warehouse_fetch.authorized` contract (plan_sha256, reviewer, issued_utc, expires_utc, independent_review_approved, incremental_inr equal to integer zero, calendar_and_exceptions_reviewed, local_only, permissions keyed by source with bulk_local_use and evidence). Each source also requires affirmative entitlement, retention, personal_research, coverage and timestamp_semantics and a rights_id. The reviewer supplies genuine evidence and a dated decision. A local document is a trust input, not proof of the signer's independence. No approval is distributed here.
-5. After private review, run `python acquisition.py --collect --manifest PLAN --store STORE --approval APPROVAL` from the personal laptop. Reuse the identical command, manifest and store to resume. Source and status are printed without prices or credentials. Records and the SQLite attempt ledger belong in reviewed private storage. Backup the entire store and its adjacent registration anchor together. Never delete state to renew limits.
-6. Up to eight dated jobs, three tries each, one second minimum between attempts, per-response limits 3 MiB (candles) or 128 KiB (index CSV), plus an EOF probe. Conservative raw transfer bound is 24 × (3 MiB + 1), below the inherited 192 MiB ceiling. Allow at least 160 MiB disk for raw objects, decoded rows, SQLite journaling and headroom; measure the pilot before sizing a larger run. One worker, CPU only, zero incremental INR. Provider rate limits and retry windows take precedence.
-7. Decoded observations remain candidate evidence. Receipt UTC bounds first availability conservatively for historical downloads. Review release/vintage evidence separately for historical replay. Missing, duplicate, partial-grid and inconsistent records go to quarantine. Review gaps and unresolved products individually. The development runner refuses 2026; the existing evaluator-only warehouse owns sealed data. No output is automatically fed into research.
+For a bounded pilot within a larger plan the reviewer can approve one zero-based integer approved_batch. Run the consolidated entry point on the laptop:
+
+```sh
+python acquisition.py --collect --manifest PLAN --store STORE --approval APPROVAL --batch 0
+```
+
+Rerun the same command after interruption. A completed receipt is checked and reused. For a genuinely authorized larger campaign, the independent approval must additionally carry campaign_review.phase_authorized and campaign_review.bulk_scope_approved set to true and a nonempty campaign_review.pilot_review_reference to the actual pilot disposition. That decision binds the complete manifest, budget and product scopes. The same command without --batch processes the approved campaign or resumes it from checkpoints; --batch remains available for bounded subsets. The project currently has no such phase or bulk approval. For one through eight jobs the batch argument is optional. Upstox or FRED credentials are entered privately only when their reviewed HTTP job needs them. No credentials belong in URLs supplied by the user, plan files, reports, or source control.
+
+## Job specifications
+
+Each job specifies dataset and day. HTTP routes are constructed by the adapter. The archive_sha256 field selects a reviewed local response instead of HTTP for the dual-mode entries.
+
+| Dataset | Mode | Additional fields and interpretation |
+|---|---|---|
+|india_vix|HTTP|No extra fields for NSE daily OHLC. Supply minutes 1 or 5 for the Upstox V3 index route. Index volume has no traded-volume interpretation.|
+|constituent|HTTP|NSE_EQ pipe ISIN, minutes 1 or 5, master_sha256. Dated NIFTY membership required.|
+|expired_option, expired_future|HTTP|Full dated NSE_FO instrument key, minutes, master_sha256, expiry and lot. Options require CE/PE side and decimal-string strike.|
+|contract_master|HTTP or import|kind option or future; day is expiry. Upstox expired contract listing.|
+|oi_volume|HTTP or import|format legacy or udiff, reviewed for that session. One NSE daily FO ZIP, filtered to NIFTY index derivatives. Native volume/OI units and dated expiry/strike/side survive normalization.|
+|sessions|HTTP or import|Upstox exchange timings for day. Preserve returned NSE windows as candidates. Independent cash calendar still governs candles.|
+|membership|Import|archive_sha256 and original captured_utc on the requested IST day; review custody and digest of historical Nifty Indices CSV. Composition snapshot only.|
+|macro|HTTP or import|World Bank annual FP.CPI.TOTL.ZG or NY.GDP.MKTP.KD.ZG at Dec 31. FRED/ALFRED series FPCPITOTLZGIND, MKTGDPINA646NWDB, CPIAUCSL or GDPC1 use the observation's period label.|
+|fx, crude, global_indices, gold|HTTP or import|FRED DEXINUS, DCOILBRENTEU, SP500/NIKKEI225 or GOLDAMGBD228NLBM respectively. Series-specific coverage and rights may preclude use.|
+|event_calendar|HTTP or import|FRED release_id 10 (US CPI) or 53 (US GDP), queried for a specific release day. A release date alone supplies no time of day.|
+|institutional_flows, corporate_actions|Import|NSE private dated report. FII/DII cash buy/sell/net in INR crore or ex-date and ISIN. Rebalance history remains a separate requirement.|
+|rbi, historical_news, corporate_announcements|Import|Dated official RSS. Preserve publication time and selected metadata. Historical RSS bodies must already be lawfully retained.|
+|fixed_option, greeks, historical_quotes, depth, live_news|No dedicated selector|Expired CE/PE candles carry fixed identity. See the source inventory for prospective capture designs and missing archives.|
+
+Place approved archives and reviewed master records beside the approval file under filenames equal to their SHA-256. A master JSON record contains universe ("NIFTY 50"), source_reference, valid_from, valid_through, first_known_utc, dataset, instrument, and applicable expiry, lot, side and strike. The reviewer must substantiate it from authentic dated source records. A derivatives candle job requires a segment schedule compatible with the requested grid.
+
+For FRED series, day always identifies the observation. An optional vintage selects the information set on or after that observation; the default is the observation day. Optional published_utc is the evidenced publication instant for the specific value/revision. Unverified publication stays null. Dates or timestamps crossing into 2026 are rejected. Local receipt and first-known-in-this-store remain separate from all provider dates. A WDI annual observation downloaded today cannot establish the historical vintage. FRED archives omit a series identifier in each observation; the independent reviewer must verify the original query/response association and digest.
+
+## Budgets, custody and recovery
+
+The plan may lower the account ceilings of 1,800 operations and 192 MiB. These are hard cumulative limits across consolidated-runner plans for the same personal OS account. Each network attempt or archive read reserves one operation and a full response plus an EOF probe in a shared SQLite transaction before I/O. The response allowance is 3 MiB for Upstox and FO ZIPs, 128 KiB otherwise. Uncertain reads retain the charge. Known bytes release unused allowance. Cache hits consume zero transfer budget. A plan with less remaining headroom than the next reservation stops early. Metadata/master verification and disk overhead are separate from the transfer cap. For the largest permitted intake, allow space for raw and normalized copies, SQLite journaling and backups. A derivatives ZIP may expand to at most 32 MiB. Measure storage with a small reviewed batch first.
+
+The job ledger enforces bounded retries, retry windows, route identity and integrity. An exclusive store lock protects one plan's checkpoints. A separate account database under `~/.local/state/nifty-acquisition` serializes budget reservations across stores. Back up both stores and both adjacent registration anchors together. Recover a lost registration from its matching backup. These limits cover this runner on one account, with trusted local custody. They cannot account for earlier tools, other OS accounts or provider-side usage.
+
+A successful receipt contains raw and stored hashes, rights ID, plan and approval digests, event period, known publication/vintage fields, and receipt time. Candidate observations stay outside model training. Quarantine defaults to digest-only. The source grant may explicitly set retain_quarantine to true for a malformed VIX price relationship or duplicate VIX observation whose **entire** CSV consists of the exact known header and same-day numeric VIX rows. Other unsafe or unrecognized bytes are excluded. raw_reproducible_from_store explicitly records whether the original bytes can be reconstructed locally.
+
+Existing v1 pilot checkpoints remain auditable with commit 0ffd357. Their plan fingerprints bind the old engine. Use a new reviewed store for schema 2 and reconcile old consumption before allocating new budgets. Never migrate approval files by rewriting digests. Keep the private index warehouse and sealed evaluator partition separate.

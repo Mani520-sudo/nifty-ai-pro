@@ -11,6 +11,8 @@ from urllib.parse import quote, urlsplit
 import xml.etree.ElementTree as ET
 
 from pilot_budget import digest, encoded
+from acquire import NSEArchive, Sample
+from acquisition_fo import decode_derivatives
 from warehouse_plan import IST, Job, SEALED_START, START, calendar_day
 from warehouse_store import counter, grid, ohlc
 
@@ -26,14 +28,18 @@ ARCHIVES = {'macro': ('worldbank', ('FP.CPI.TOTL.ZG', 'NY.GDP.MKTP.KD.ZG')),
             'fx': ('fred', ('DEXINUS',)), 'crude': ('fred', ('DCOILBRENTEU',)),
             'global_indices': ('fred', ('SP500', 'NIKKEI225')),
             'gold': ('fred', ('GOLDAMGBD228NLBM',))}
+FRED_MACRO = ('FPCPITOTLZGIND','MKTGDPINA646NWDB','CPIAUCSL','GDPC1')
 FEEDS = {'historical_news': ('rbi', 'https://www.rbi.org.in/pressreleases_rss.xml'),
          'rbi': ('rbi', 'https://www.rbi.org.in/pressreleases_rss.xml'),
          'corporate_announcements': ('nse', 'https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml')}
 SUPPORTED.update(ARCHIVES)
 SUPPORTED.update(FEEDS)
-SUPPORTED.add('contract_master')
+SUPPORTED.update(('contract_master','oi_volume','sessions','membership','event_calendar'))
 NSE_ARCHIVES = {'institutional_flows', 'corporate_actions'}
 SUPPORTED.update(NSE_ARCHIVES)
+DOWNLOADS = {'india_vix','constituent','expired_option','expired_future','event_calendar','contract_master',
+             'oi_volume','sessions',*ARCHIVES}
+IMPORTS = {'membership','event_calendar','contract_master','oi_volume','sessions',*ARCHIVES,*NSE_ARCHIVES,*FEEDS}
 
 
 @dataclass(frozen=True)
@@ -45,11 +51,46 @@ class PilotJob:
     dataset: str
     instrument: str
     minutes: int
+    vintage: date | None = None
+    published_utc: str | None = None
 
 
 def make_job(spec):
     dataset = spec['dataset']
     day = date.fromisoformat(spec['day'])
+    if str(day) != spec['day'] or not START <= day < SEALED_START:
+        raise ValueError('outside reviewed historical dates')
+    if dataset=='membership':
+        if (set(spec)!={'dataset','day','captured_utc','archive_sha256'}
+                or not re.fullmatch(r'[0-9a-f]{64}',spec['archive_sha256'])):
+            raise ValueError('dated original membership snapshot required')
+        captured = datetime.fromisoformat(spec['captured_utc'])
+        if captured.utcoffset() is None or captured.astimezone(IST).date()!=day:
+            raise ValueError('membership capture date mismatch')
+        return PilotJob(digest(encoded(spec)),'nse_indices',
+                        'https://www.niftyindices.com/IndexConstituent/ind_nifty50list.csv',
+                        day,dataset,'NIFTY 50',0)
+    if dataset=='event_calendar':
+        if (set(spec)-{'archive_sha256'}!={'dataset','day','release_id'}
+                or type(spec['release_id']) is not int or spec['release_id'] not in (10,53)
+                or ('archive_sha256' in spec and not re.fullmatch(r'[0-9a-f]{64}',spec['archive_sha256']))):
+            raise ValueError('unsupported FRED release query')
+        url = (f"https://api.stlouisfed.org/fred/release/dates?release_id={spec['release_id']}"
+               f'&realtime_start={day}&realtime_end={day}&include_release_dates_with_no_data=true&file_type=json')
+        return PilotJob(digest(encoded(spec)),'fred',url,day,dataset,str(spec['release_id']),0)
+    if dataset in ('oi_volume','sessions'):
+        fields = {'day','dataset','format'} if dataset=='oi_volume' else {'day','dataset'}
+        if set(spec)-{'archive_sha256'}!=fields or ('archive_sha256' in spec and
+                not re.fullmatch(r'[0-9a-f]{64}',spec['archive_sha256'])):
+            raise ValueError('invalid archive selection')
+        if dataset=='sessions':
+            return PilotJob(digest(encoded(spec)),'upstox',f'https://api.upstox.com/v2/market/timings/{day}',
+                            day,dataset,'NSE',0)
+        fmt = spec['format']
+        if fmt not in ('legacy','udiff') or not calendar_day(day)['windows']:
+            raise ValueError('invalid dated derivatives file')
+        sample = Sample('nse','legacy-derivatives' if fmt=='legacy' else 'derivatives',day)
+        return PilotJob(digest(encoded(spec)),'nse',NSEArchive().request(sample).full_url,day,dataset,fmt,0)
     if dataset in NSE_ARCHIVES:
         if (set(spec) != {'dataset','day','archive_sha256'} or not START <= day < SEALED_START
                 or not calendar_day(day)['windows'] or not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256'])):
@@ -65,18 +106,34 @@ def make_job(spec):
         source, url = FEEDS[dataset]
         return PilotJob(digest(encoded(spec)), source, url, day, dataset, source, 0)
     if dataset == 'contract_master':
-        if (set(spec) != {'dataset','day','kind','archive_sha256'} or not START <= day < SEALED_START
-                or spec['kind'] not in ('option','future') or not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256'])):
+        if (set(spec) - {'archive_sha256'} != {'dataset','day','kind'}
+                or spec['kind'] not in ('option','future') or ('archive_sha256' in spec and
+                not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256']))):
             raise ValueError('invalid archived contract lookup')
         url = (f"https://api.upstox.com/v2/expired-instruments/{spec['kind']}/contract"
                f'?instrument_key=NSE_INDEX%7CNifty%2050&expiry_date={day}')
         return PilotJob(digest(encoded(spec)), 'upstox', url, day, dataset, spec['kind'], 0)
     if dataset in ARCHIVES:
         source, series = ARCHIVES[dataset]
-        if (set(spec) != {'dataset','day','instrument','archive_sha256'}
-                or not START <= day < SEALED_START or spec['day'] != str(day)
-                or spec['instrument'] not in series or not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256'])):
+        if dataset=='macro' and spec.get('instrument') in FRED_MACRO:
+            source,series = 'fred',FRED_MACRO
+        optional = {'archive_sha256','published_utc'} | ({'vintage'} if source=='fred' else set())
+        if (set(spec) - optional != {'dataset','day','instrument'}
+                or spec['instrument'] not in series or ('archive_sha256' in spec and
+                not re.fullmatch(r'[0-9a-f]{64}', spec['archive_sha256']))):
             raise ValueError('invalid public series archive')
+        vintage = date.fromisoformat(spec.get('vintage', str(day))) if source=='fred' else None
+        if vintage is not None and not day <= vintage < SEALED_START:
+            raise ValueError('vintage outside approved period')
+        published = None
+        if 'published_utc' in spec:
+            stamp = datetime.fromisoformat(spec['published_utc'])
+            if stamp.utcoffset() is None:
+                raise ValueError('publication requires offset')
+            stamp = stamp.astimezone(timezone.utc)
+            if not day <= stamp.date() <= (vintage or SEALED_START-timedelta(days=1)):
+                raise ValueError('publication outside reviewed release window')
+            published = stamp.isoformat()
         instrument = spec['instrument']
         if source == 'worldbank':
             if (day.month, day.day) != (12, 31):
@@ -85,13 +142,19 @@ def make_job(spec):
                    f'?source=2&date={day.year}&format=json&page=1&per_page=1')
         else:
             url = (f'https://api.stlouisfed.org/fred/series/observations?series_id={instrument}'
-                   f'&observation_start={day}&observation_end={day}&realtime_start={day}'
-                   f'&realtime_end={day}&file_type=json')
-        return PilotJob(digest(encoded(spec)), source, url, day, dataset, instrument, 0)
+                   f'&observation_start={day}&observation_end={day}&realtime_start={vintage}'
+                   f'&realtime_end={vintage}&file_type=json')
+        return PilotJob(digest(encoded(spec)), source, url, day, dataset, instrument, 0, vintage, published)
     if dataset not in SUPPORTED or day >= SEALED_START or not calendar_day(day)['windows']:
         raise ValueError('unavailable adapter, sealed date or closed session')
     fields = {'dataset', 'day'}
-    if dataset == 'india_vix':
+    if dataset == 'india_vix' and 'minutes' in spec:
+        fields.add('minutes')
+        source, instrument, minutes = 'upstox', 'NSE_INDEX|India VIX', spec['minutes']
+        if type(minutes) is not int or minutes not in (1,5):
+            raise ValueError('invalid VIX interval')
+        route = f'https://api.upstox.com/v3/historical-candle/{quote(instrument,safe="")}/minutes/{minutes}/{day}/{day}'
+    elif dataset == 'india_vix':
         route = Job('nse', day, day, 0).url
         source, instrument, minutes = 'nse', 'India VIX', 0
     else:
@@ -108,7 +171,7 @@ def make_job(spec):
         else:
             fields.update(('expiry', 'lot'))
             expiry = date.fromisoformat(spec['expiry'])
-            if (expiry < day or type(spec['lot']) is not int or spec['lot'] < 1
+            if (not day <= expiry < SEALED_START or type(spec['lot']) is not int or spec['lot'] < 1
                     or not re.fullmatch(r'NSE_FO\|[0-9]+\|(?:' + str(expiry) + '|' + expiry.strftime('%d-%m-%Y') + ')', instrument)):
                 raise ValueError('invalid expired instrument identity')
             if dataset == 'expired_option':
@@ -235,7 +298,7 @@ def decode_fred(job, body):
     payload = json.loads(body)
     row, = payload['observations']
     if (int(payload['count']) != 1 or int(payload['offset']) != 0
-            or any(row[k] != str(job.day) for k in ('date','realtime_start','realtime_end'))
+            or row['date'] != str(job.day) or any(row[k] != str(job.vintage) for k in ('realtime_start','realtime_end'))
             or not isinstance(row['value'], str) or not Decimal(row['value']).is_finite()):
         raise ValueError('missing observation or wrong vintage')
     return [dict(period=row['date'], vintage=row['realtime_start'], value=row['value'])]
@@ -268,7 +331,7 @@ def decode_candles(job, body):
         stamp = datetime.fromisoformat(row[0])
         if stamp in parsed or stamp not in expected:
             raise ValueError('duplicate or off-grid candle')
-        if row[5] is None:
+        if row[5] is None and job.dataset != 'india_vix':
             raise ValueError('missing traded volume')
         opening = stamp.astimezone(timezone.utc)
         parsed[stamp] = dict(open_utc=opening.isoformat(),
@@ -281,6 +344,43 @@ def decode_candles(job, body):
 
 def normalize(job, body):
     """Decode the reviewed route into candidate observations for one period."""
+    if job.dataset=='membership':
+        rows = list(csv.DictReader(StringIO(body.decode('utf-8-sig'))))
+        isins = [r['ISIN Code'].strip() for r in rows]
+        symbols = [r['Symbol'].strip() for r in rows]
+        if (len(set(isins))!=50 or len(rows)!=50 or len(set(symbols))!=50 or any(
+                r['Series'].strip()!='EQ' or not re.fullmatch(r'IN[A-Z0-9]{9}[0-9]',isin)
+                or not re.fullmatch(r'[A-Z0-9&.-]{1,30}',symbol)
+                for r,isin,symbol in zip(rows,isins,symbols))):
+            raise ValueError('incomplete or ambiguous index snapshot')
+        return [dict(snapshot_date=str(job.day),isin=isin,symbol=symbol) for isin,symbol in sorted(zip(isins,symbols))]
+    if job.dataset=='event_calendar':
+        payload = json.loads(body)
+        dates = payload['release_dates']
+        if (int(payload['offset'])!=0 or int(payload['count'])!=1 or len(dates)!=1
+                or dates[0]['date']!=str(job.day) or str(dates[0]['release_id'])!=job.instrument):
+            raise ValueError('missing or mismatched individual release date')
+        return [dict(release_id=job.instrument,calendar_date=str(job.day),publication_time=None)]
+    if job.dataset=='oi_volume':
+        return decode_derivatives(job,body)
+    if job.dataset=='sessions':
+        payload = json.loads(body)
+        if payload['status']!='success' or not isinstance(payload['data'],list):
+            raise ValueError('invalid timings envelope')
+        windows = []
+        for item in payload['data']:
+            if item['exchange']!='NSE':
+                continue
+            if any(type(item[k]) is not int for k in ('start_time','end_time')):
+                raise ValueError('invalid session timestamp')
+            start,end = (datetime.fromtimestamp(item[k]/1000,timezone.utc) for k in ('start_time','end_time'))
+            if start>=end or any(t.astimezone(IST).date()!=job.day for t in (start,end)):
+                raise ValueError('invalid session window')
+            windows.append((start.isoformat(),end.isoformat()))
+        windows.sort()
+        if not windows or any(a[1]>b[0] for a,b in zip(windows,windows[1:])):
+            raise ValueError('missing or overlapping session windows')
+        return [dict(exchange='NSE',open_utc=a,close_utc=b) for a,b in windows]
     if job.dataset in NSE_ARCHIVES:
         return decode_nse_activity(job, body)
     if job.dataset in FEEDS:

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock
 
-from acquisition import collect, prepare
+from acquisition import collect, prepare, source_scopes
 from acquisition_adapters import DATASETS, SUPPORTED, make_job, normalize, verify_master
 from pilot_budget import Stop, digest
 from warehouse_plan import calendar_day
@@ -42,13 +42,14 @@ class AcquisitionTests(unittest.TestCase):
         self.transport = Mock()
 
     def jobplan(self, *specs):
-        self.plan, self.jobs = prepare({'jobs':list(specs)}, self.root)
+        self.plan, self.jobs = prepare({'jobs':list(specs)}, self.root, account=self.root.parent/'account')
+        scopes = source_scopes(self.jobs)
         from pilot_budget import encoded
         instant = datetime.now(timezone.utc)
         self.doc = dict(plan_sha256=digest(encoded(self.plan)), reviewer='fixture', local_only=True,
                         independent_review_approved=True, incremental_inr=0, issued_utc=instant.isoformat(),
                         expires_utc=(instant+timedelta(hours=1)).isoformat(), calendar_and_exceptions_reviewed=True,
-                        permissions={j.source:dict(bulk_local_use=True, evidence='synthetic fixture',
+                        permissions={j.source:dict(bulk_local_use=True, evidence='synthetic fixture',scope_sha256=scopes[j.source],
                                                    entitlement=True, retention=True, personal_research=True,
                                                    coverage=True, timestamp_semantics=True, rights_id='fixture')
                                      for j in self.jobs})
