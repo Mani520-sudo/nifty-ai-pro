@@ -313,7 +313,7 @@ def read_body(response, limit, reserve_probe=lambda: True):
     return bytes(buf)
 
 
-def fetch(journal, job, token=None, *, opener=None, sleep=time.sleep, approval_check=None):
+def fetch(journal, job, token=None, *, opener=None, sleep=time.sleep, approval_check=None, pre_dispatch_check=None):
     journal.check(job)
     journal.require_source_open(job.source)
     receipt = journal.receipt(job)
@@ -335,9 +335,14 @@ def fetch(journal, job, token=None, *, opener=None, sleep=time.sleep, approval_c
         ident,allowance,attempt = journal.reserve(job,sleep,approval_check)
         size_read = 0
         code = None
+        request = Request(job.url,headers=headers,method='GET')
+        # A failed final authorization retains the durable pessimistic reservation.
+        # No request is opened and a production resume must reject the pending attempt.
+        if pre_dispatch_check is not None:
+            pre_dispatch_check()
         try:
             try:
-                response = opener.open(Request(job.url,headers=headers,method='GET'),timeout=20)
+                response = opener.open(request,timeout=20)
             except HTTPError as exc:
                 response = exc
             with response:
