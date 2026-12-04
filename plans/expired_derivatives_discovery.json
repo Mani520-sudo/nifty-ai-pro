@@ -1,0 +1,18 @@
+{
+  "limits": {
+    "operations": 6,
+    "bytes": 8388608
+  },
+  "jobs": [
+    {
+      "dataset": "contract_master",
+      "day": "2025-11-25",
+      "kind": "option"
+    },
+    {
+      "dataset": "contract_master",
+      "day": "2025-11-25",
+      "kind": "future"
+    }
+  ]
+}
