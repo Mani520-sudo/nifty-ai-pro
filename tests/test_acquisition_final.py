@@ -119,8 +119,10 @@ class FinalReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(Stop,'retry window'):
             self.fetch()
         # A separate fixture account exercises malformed windows independently.
-        self.root = self.root.parent/'independent'/'pilot'
-        self.root.mkdir(parents=True,mode=0o700)
+        independent = self.root.parent/'independent'
+        independent.mkdir(mode=0o700)
+        self.root = independent/'pilot'
+        self.root.mkdir(mode=0o700)
         self.fred('DCOILBRENTEU')
         self.transport.open.return_value = pilot.Response(b'',429,{'Retry-After':'99999999999'})
         with self.assertRaisesRegex(Stop,'invalid retry window'):
