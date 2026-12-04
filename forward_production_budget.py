@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from forward_budget import Blocked, ForwardBudget, OPERATIONS, BYTES
+from forward_witness import replay, line, transition_event
 
 BASE = Path('/var/lib/nifty-forward-v12')
 ACCOUNT = BASE/'account'
@@ -25,6 +26,8 @@ STORE = BASE/'candidates'
 WITNESS = BASE/'account.witness'
 GATE = BASE/'activation.json'
 APPROVAL = BASE/'approval.json'
+REGISTRATION = BASE.parent/'.nifty-forward-v12-registration'
+READY = BASE/'provisioned.json'
 FS_APPEND_FL = 0x20
 # Linux FS_IOC_GETFLAGS uses sizeof(long), architecture-dependent.
 FS_IOC_GETFLAGS = 0x80006601 | (struct.calcsize('l') << 16)
@@ -134,6 +137,13 @@ def production_snapshot(path):
         return sha('\n'.join(db.iterdump()).encode())
 
 
+def accounting_rows(path):
+    production_snapshot(path)
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True)) as db:
+        db.execute('PRAGMA query_only=ON')
+        return db.execute('SELECT id,day,minutes,bytes,outcome FROM forward_attempts ORDER BY id').fetchall()
+
+
 class ProtectedBudget:
     def __init__(self,budget,witness,gate_check):
         self.budget,self.witness,self.gate_check = budget,witness,gate_check
@@ -155,17 +165,18 @@ class ProtectedBudget:
             fcntl.flock(file,fcntl.LOCK_EX)
             file.seek(0)
             data = file.read(65537)
-            lines = data.splitlines()
-            if len(data)>65536 or not data.endswith('\n') or not lines or any(not HEX.fullmatch(x) for x in lines):
-                raise Blocked('invalid witness')
-            before = production_snapshot(self.budget.path)
-            if lines[-1]!=before:
+            expected = replay(data,self.budget.evidence)
+            before = accounting_rows(self.budget.path)
+            if before!=expected:
                 raise Blocked('ledger rollback or incomplete commit')
             self.gate_check()
             yield
-            after = production_snapshot(self.budget.path)
+            after = accounting_rows(self.budget.path)
             if after!=before:
-                file.write(after+'\n')
+                entry = line(transition_event(before,after))
+                if replay(data+entry,self.budget.evidence)!=after:
+                    raise Blocked('invalid witness transition')
+                file.write(entry)
                 file.flush()
                 os.fsync(file.fileno())
 
