@@ -43,5 +43,12 @@ Do not train models using uncertified data.
 
 NEXT TASK:
 
-Complete the consolidated data-source research
-and acquisition implementation.
+Independently review the PR #1 corrections. Of 24 dataset selectors, 19 have
+partial or complete adapters, 13 support HTTP and 15 accept reviewed archives.
+The consolidated runner supports ranged plans, separate observation/vintage
+dates, reviewed batch or campaign execution, and cumulative account budgets.
+All 34 acquisition regressions passed. Full discovery ran 155 tests and
+reported 60 historical-evidence errors. MISSING_FILES.md lists the named
+restoration dependencies. ACQUISITION_READINESS_REPORT.md records the
+disposition and ACQUISITION_PLAN.md describes personal-laptop operation.
+Actual source rights, entitlement, coverage and merge approval remain BLOCKED.
