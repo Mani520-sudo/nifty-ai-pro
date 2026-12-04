@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply prospective retention at the Indian calendar boundary
+
+[Timer]
+OnCalendar=*-*-* 00:00:00 Asia/Kolkata
+Persistent=true
+Unit=nifty-prospective-prune.service
+
+[Install]
+WantedBy=timers.target
