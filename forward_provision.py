@@ -96,7 +96,7 @@ def provision():
         "INSERT INTO production_identity VALUES ('v1.2-single-forward-allocation')",
         "CREATE TABLE forward_policy(id INTEGER PRIMARY KEY CHECK(id=1),evidence TEXT NOT NULL,legacy_total TEXT NOT NULL CHECK(legacy_total='UNKNOWN'))",
         "INSERT INTO forward_policy VALUES (1,?,'UNKNOWN')",
-        "CREATE TABLE forward_attempts(id INTEGER PRIMARY KEY,day TEXT NOT NULL,minutes INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),outcome TEXT NOT NULL CHECK(outcome IN ('pending','success','failed','blocked')))",
+        "CREATE TABLE forward_attempts(id INTEGER PRIMARY KEY,day TEXT NOT NULL,minutes INTEGER NOT NULL,bytes INTEGER NOT NULL CHECK(bytes>=0),outcome TEXT NOT NULL CHECK(outcome IN ('pending','success','failed','blocked')),receipt_sha256 TEXT)",
         'CREATE TABLE reservations(id INTEGER PRIMARY KEY,settled INTEGER NOT NULL)',
         'CREATE TABLE holds(source TEXT NOT NULL)',
         'CREATE TABLE cooldowns(source TEXT NOT NULL)',
