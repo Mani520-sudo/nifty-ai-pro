@@ -18,7 +18,7 @@ from coverage_pilot import hidden_token
 from forward_budget import Blocked
 from forward_runner import ForwardPilotLedger, forward_plan
 from forward_production_budget import (
-    ACCOUNT, STORE, WITNESS, GATE, APPROVAL, ProtectedBudget, ProductionBudget,
+    ACCOUNT, STORE, WITNESS, GATE, APPROVAL, REGISTRATION, READY, ProtectedBudget, ProductionBudget,
     evaluator_uid, protected_parent, read_root_json, require_private,
     production_snapshot, validate_gate,
 )
@@ -31,7 +31,7 @@ HERE = Path(__file__).resolve().parent
 def production_plan():
     plan,jobs = forward_plan(STORE,ACCOUNT)
     plan['policy'] = 'v1.2-production-candidate'
-    for name in ('forward_production.py','forward_production_budget.py'):
+    for name in ('forward_production.py','forward_production_budget.py','forward_witness.py','forward_provision.py'):
         plan['engine'][name] = digest((HERE/name).read_bytes())
     return plan,jobs
 
@@ -72,6 +72,9 @@ def collect():
     transition_id = validate_gate(gate,plan_id,approval_id,scope,uid,datetime.now(timezone.utc))
 
     def check():
+        for path in (REGISTRATION, READY):
+            if read_root_json(path)!={'transition':transition_id,'version':2}:
+                raise Blocked('original completed provisioning registration required')
         current = read_root_json(APPROVAL)
         if check_permission(current,plan_id,'upstox',scope)!=approval_id:
             raise Blocked('approval changed; stop')
