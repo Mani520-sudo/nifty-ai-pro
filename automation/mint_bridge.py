@@ -7,7 +7,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import time
 import urllib.request
 from pathlib import Path
 
@@ -147,6 +146,7 @@ def sandbox(work,args):
         size=log.tell()
         log.seek(max(0,size-65536))
         tail=log.read(65536).decode('utf-8','replace')
+    (BASE/'last-sandbox.log').write_text(tail)
     matches=re.findall(r'^Ran (\d+) tests? in [0-9.]+s$',tail,re.M)
     count=int(matches[-1]) if matches else 0
     passed=completed.returncode==0
@@ -157,7 +157,15 @@ def run(d):
     with tempfile.TemporaryDirectory(dir=BASE,prefix='run-') as directory:
         work=Path(directory)
         # Test actual namespace and Python before any downloaded project code.
-        ok,_=sandbox(work,['-c','import duckdb, pathlib; assert not pathlib.Path("/tmp/.nifty-bridge-host").exists(); print("ok")'])
+        marker=BASE/'host-only-marker'
+        marker.touch(mode=0o600,exist_ok=True)
+        host_net=os.stat('/proc/self/ns/net').st_ino
+        smoke=("import duckdb, pathlib, os; "
+               "assert os.stat('/proc/self/ns/net').st_ino != "+str(host_net)+"; "
+               "assert not pathlib.Path("+repr(str(marker))+").exists(); "
+               "assert not pathlib.Path("+repr(str(BASE/'token'))+").exists(); "
+               "print('ok')")
+        ok,_=sandbox(work,['-c',smoke])
         if not ok:
             return {'status':'sandbox_unavailable'}
         if d['profile']=='smoke':
