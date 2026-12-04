@@ -4,7 +4,6 @@ The production entry point is intentionally disabled pending actual custody,
 rights and independent deployment review. Only fixture transport is exposed.
 """
 from contextlib import closing
-from datetime import datetime, timezone
 from pathlib import Path
 import time
 
@@ -90,7 +89,7 @@ def fixture_collect(root, account, budget, approval, responses):
     budget.totals()  # verifies fixture identity and witness before store registration
     Journal.require_private_owner(root)
     results = []
-    with exclusive(root), closing(ForwardPilotLedger(root,plan,jobs,approval['permissions']['upstox'] and approval['permissions'],budget)) as ledger:
+    with exclusive(root), closing(ForwardPilotLedger(root,plan,jobs,approval['permissions'],budget)) as ledger:
         ledger.approval_digest = digest(encoded(approval))
         for job in jobs:
             if job.key not in responses:
