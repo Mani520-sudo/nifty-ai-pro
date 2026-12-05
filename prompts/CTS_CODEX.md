@@ -2,40 +2,32 @@
 
 This is the stable review-instruction file. Always fetch the latest version of this file from GitHub at the beginning of a new review session. Do not execute an older cached assignment. Review only the explicitly identified task and exact revision below. The review branch holds instructions, not implementation changes. The supervisor may replace this assignment in a later conversation. No continuous polling or background work is requested.
 
-## Current task: RESEARCH-004, revision 2
+## Current task: RESEARCH-005, revision 1
 
-Act as an independent software and numerical-methods reviewer. Review the exact public GitHub proposal below. Do not implement additional changes, commit code, merge a pull request, or activate any service.
+Independently review the exact proposed volatility feature implementation. This is an experimental synthetic-only software review, not a trading or model-performance evaluation.
 
 - Repository: https://github.com/Mani520-sudo/nifty-ai-pro
-- Issue: https://github.com/Mani520-sudo/nifty-ai-pro/issues/11
-- Exact superseding revision 2: https://github.com/Mani520-sudo/nifty-ai-pro/issues/11#issuecomment-7439573460
-- Prior CHANGES REQUIRED review: https://github.com/Mani520-sudo/nifty-ai-pro/issues/11#issuecomment-7439448620
-- Pinned base commit: `5d1643201fd79e9ecbffb7f7ee8890dd60d6c722`
-- Expected `research.py` blob: `b3bb822879e2449ae671596c0e3a55c3e23c108c`
-- Expected `candle_features.py` blob: `dbe9bd3feb15762c8fdc5f0cedd0c024e438f731`
+- Complete revision 1 patch: https://github.com/Mani520-sudo/nifty-ai-pro/issues/12 (issue body)
+- Pinned research base: `e5826f0cc8107c95eb57711df31a7abd24af866a`
+- Expected trend_features.py blob: `25eece4643918df19182c8c35277b412cb6fdde9`
+- Expected candle_features.py blob: `dbe9bd3feb15762c8fdc5f0cedd0c024e438f731`
 
-## Scope and environment
+## Scope
 
-Use only the public repository and synthetic inputs. Do not access or disclose unrelated files, credentials, private market data, personal tokens, local machine identity or sealed holdout data. No broker requests, model training, real trades, purchases or new services. Respect existing access restrictions; report unavailable checks accurately.
+Use only public source and synthetic inputs. Respect existing access restrictions. No unrelated files, confidential data, credentials, broker calls, fitting, sealed data, actual trading, purchases or new services. Do not commit the proposed source, change main, activate services or merge anything. Use a disposable workspace.
 
 ## Review procedure
 
-1. Fetch the exact pinned base and verify the two source blobs. Retrieve the full superseding unified diff from comment 7439573460. Confirm that revision 2 is the patch under review, rather than revision 1. Use a disposable isolated workspace. Run `git apply --check` before applying the diff locally; never push it.
-2. Inspect the exact rational arithmetic implementation, including SMA seeding, EMA recursive weights, MACD, signal and histogram, Wilder RSI, fractional ROC, and path efficiency. Check that rounding occurs only at output, warmups are NaN, and genuinely unrepresentable results fail safely.
-3. Reproduce the original failures: strictly rising minimum-subnormal closes must yield RSI 100, constant minimum-subnormal closes must preserve their EMA and yield zero MACD, and constant maximum-finite float64 closes must not overflow. Verify the mixed subnormal gain/loss case, and retain rejection of genuinely unrepresentable ROC.
-4. Run all ten proposed synthetic test methods on the pinned dependency stack, ideally CPython 3.12, pandas 2.3.3 and NumPy 2.5.5. Record actual versions, command, pass/fail counts and warnings. Suggested command: `python -m unittest discover -s tests -p 'test_trend_features.py' -v`. If possible, run the existing candle geometry and pattern tests too.
-5. Independently verify ordinary hand-calculated indicator values and extreme signed MACD, period-one behavior, oversized periods, invalid or missing inputs, UTC equivalence, repeated index labels, session boundaries and gaps. Repeat the earlier prefix-invariance checks. Check exact subnormal outputs without tolerances that hide underflow. Confirm that no feature depends on future bars or whole-segment scaling.
-6. Benchmark representative synthetic sessions, including 75 five-minute bars and 375 one-minute bars, with reasonable research periods (for example fast=12, slow=26, signal=9, RSI=14, ROC=10, efficiency=10). These are benchmark parameters, not recommended trading settings. Record elapsed time and memory if available; inspect growth of rational numerators/denominators, runtime and memory across multiple sessions. Do not claim production throughput or silently optimize the proposal.
-7. Verify that the patch adds only the experimental module and its tests. Check that it does not change the active feature schema, shared validation, data admission, risk gates, or trading behavior. No profitability or model-readiness claims are permitted from synthetic tests.
+1. Verify the exact base and both dependency blobs. Fetch the complete diff from issue #12, record its SHA-256 with the line-ending convention, and run git apply --check before applying it locally. No edits to the patch.
+2. Inspect and independently verify the mathematical definitions: true range, SMA-seeded Wilder ATR, ATR/close, unannualized square root of summed squared simple returns, equal adjacent nonoverlapping realized-volatility window ratio, population Bollinger variance, standard deviation, upper and lower bands and relative width. Confirm undefined ratios for zero previous realized volatility, explicit parameters and exact warmups. Distinguish these features from centered volatility or trading signals.
+3. Run all eight proposed test methods using pinned dependencies (ideally CPython 3.12, pandas 2.3.3, NumPy 2.5.5). Command: `python -B -m unittest discover -s tests -p 'test_volatility_features.py' -v`. Record versions, counts, warnings and actual outcomes. Run existing candle and trend tests if feasible.
+4. Independently reproduce hand-calculated examples and probe edge cases: extreme/subnormal and constant prices, max finite price, integer precision beyond 2**53, mixed and nullable dtypes, negative or exactly zero lower bands, near-cancellation, square roots of tiny and huge rational numbers, Decimal context isolation, rounding near float64 boundaries and genuine output overflow. Check invalid parameters, enormous periods, missing/invalid price data, empty output and repeated/MultiIndex labels. Verify that the documented 80-digit Decimal approximation has no material correctness defect; do not infer an exact rounding guarantee.
+5. Check one-minute and five-minute cadence, IST date reset even across one exact native interval, same-day gap reset, UTC equivalence, all-prefix invariance and perturbing future observations. Confirm no future data, implicit overnight gaps or silent missing-data imputation enter defined feature rows. Caller remains responsible for completed-bar, calendar, rights and as-of eligibility.
+6. Benchmark synthetic 75-bar and 375-bar sessions and several sessions, with illustrative periods ATR=14, realized=20, Bollinger=20, multiplier=2. Include representative varying integer or float prices, not solely constant prices. Record runtime and peak memory where available, and examine growth of exact rational prefix sums and intermediate states. These are benchmark parameters only. Identify performance limits, without making production throughput claims.
+7. Verify only the two new files are added and the active prediction schema, existing modules, risk and data-admission gates are unchanged. No profitability or model readiness claims.
 
-## Required verdict
+## Required verdict and publication
 
-Save the complete review as a new Markdown report at `reviews/RESEARCH-004-r2.md` on branch `review/cts-results` in this repository. Use the existing branch, not main or the research branch. Commit only the review report using your available authorized GitHub write access; do not commit the candidate implementation, alter other reports or merge anything. If publication is unavailable or restricted, return the review directly in this chat rather than attempting a workaround. Return the report link and commit SHA if published. Include:
+Save your complete review as a new Markdown report at `reviews/RESEARCH-005-r1.md` on branch `review/cts-results`. Commit only that report using authorized GitHub write access. Do not modify earlier reports, the source proposal, instruction file, main or research branches. If publication is unavailable or restricted, return the complete review in chat. Return report link and commit SHA if published.
 
-- `APPROVE`, `CHANGES REQUIRED`, or `BLOCKED` for **RESEARCH-004 revision 2** specifically.
-- Verified base SHA, reviewed revision/comment, blob checks and patch applicability.
-- Actual test results, independent reproductions, numerical findings, benchmark conditions/results, and any warnings.
-- Blocking and nonblocking findings, with minimal reproductions and suggested corrections where relevant.
-- Unexecuted checks, environment limitations and reviewer provenance, including any prior involvement with the code.
-
-Approve only if the exact proposed revision meets its correctness requirements. Do not invent evidence, treat a passing subset as a full regression, or silently edit the patch. The full Mint research acceptance run remains separate. Only the Markdown review report may be committed to the results branch; no source-code commits or merges.
+Include APPROVE / CHANGES REQUIRED / BLOCKED for the exact revision; verified base, blobs and patch digest; actual commands and versions; test counts and numerical results; benchmark conditions and results; concrete findings with reproductions; warnings, unexecuted checks, reviewer provenance and prior involvement. Do not silently fix the reviewed patch or invent evidence. Full Mint acceptance remains separate. No source commits or merges.
