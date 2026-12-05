@@ -1,5 +1,6 @@
 """Bounded synthetic experiment rehearsal; never a real-data training gate."""
 from dataclasses import dataclass, replace
+from datetime import timezone
 from decimal import Decimal
 from math import fsum,log,log1p
 
@@ -7,13 +8,13 @@ import numpy as np
 import pandas as pd
 
 from research_dataset import table_digest
-from research_evaluation import plan_evaluation, _label_token
+from research_evaluation import plan_evaluation, _label_token, _offset_token
 from research_outcomes import OutcomeSpec,instant
 from research_integration import grid_for
-from research_preprocess import _build,_recipe,_expected,_windows,prepare_fold,WindowCount
+from research_preprocess import _build,_recipe,_expected,_windows,_prepare_fold,WindowCount
 from research_models import FoldPredictions,_predict,_validate_models
 
-EXPERIMENT_VERSION = 'synthetic-bounded-rehearsal-v2'
+EXPERIMENT_VERSION = 'synthetic-bounded-rehearsal-v3'
 EPSILON = 1e-15
 BLOCKERS = ('synthetic_inputs_only','original_artifacts_not_authenticated',
             'historical_release_and_rights_not_authenticated',
@@ -63,6 +64,16 @@ class ModelAttempt:
 
 
 @dataclass(frozen=True)
+class OutcomeWindow:
+    day: object
+    opening: str
+    status: str
+    rows: int | None
+    ready: int | None
+    digest: str | None
+
+
+@dataclass(frozen=True)
 class TrialResult:
     outer_index: int
     inner_index: int | None
@@ -79,6 +90,8 @@ class TrialResult:
     attempts: tuple
     input_rows: int
     input_windows: int
+    outcome_windows: tuple
+    outcomes_complete: bool
 
 
 @dataclass(frozen=True)
@@ -121,6 +134,16 @@ def _raw_token(v):
     return _label_token(v)
 
 
+def _dtype_token(dtype):
+    # Include actual dtype equality, not just repr. Fixed timezone offsets
+    # can share a displayed name even when their durations differ.
+    tz = getattr(dtype,'tz',None)
+    meta = (None if tz is None else
+            (type(tz).__module__,type(tz).__qualname__,str(tz),
+             _offset_token(tz.utcoffset(None)) if type(tz) is timezone else None))
+    return (dtype,repr(dtype),meta)
+
+
 def _evidence(table):
     """Exact represented column values; positional caller index is not market identity."""
     if table is None:
@@ -128,7 +151,7 @@ def _evidence(table):
     if not table.columns.is_unique or not all(type(c) is str for c in table.columns):
         raise ValueError('invalid witness columns')
     cols = sorted(table.columns)
-    return (tuple((c,repr(table[c].dtype)) for c in cols),
+    return (tuple((c,_dtype_token(table[c].dtype)) for c in cols),
             tuple(tuple(_raw_token(v) for v in row)
                   for row in table[cols].itertuples(index=False,name=None)))
 
@@ -217,7 +240,8 @@ def _preflight(trials,recipe,spec,models,budget):
                                   decisions=_capture(w.decisions),context=_capture(w.context))
                 _bind(owned_w,registry)
                 owned.append(owned_w)
-                coverage.append(WindowCount(role,*k,scheduled,len(owned_w.decisions),None,True))
+                coverage.append(WindowCount(role,*k,scheduled,len(owned_w.decisions),
+                    0 if role=='train' and len(owned_w.decisions)==0 else None,True))
             roles.append(tuple(owned))
         counts[0] += local[0]
         counts[1] += local[1]
@@ -229,28 +253,49 @@ def _preflight(trials,recipe,spec,models,budget):
     return plan,planned,ordered,attempts,*counts
 
 
-def _evaluation_outcomes(t,recipe,prepared):
-    # Scoring receives the same owned raw evaluation witnesses after predictions.
-    # Build outcomes using exactly the common recipe and separate scoring
-    # as-of. Evaluation labels never enter preprocessing or estimator fit.
-    tables = []
+def _empty_outcomes(prepared):
+    return pd.DataFrame({'outcome_state':pd.array([],dtype='string[python]'),
+                         'target':pd.array([],dtype='Int8')},
+                        index=prepared.evaluation_X.index[:0].copy(deep=True))
+
+
+def _completed_outcomes(tables,prepared):
+    return (pd.concat(tables,verify_integrity=True) if tables
+            else _empty_outcomes(prepared))
+
+
+def _evaluation_outcomes(t,recipe,prepared,progress,tables):
+    # Private progress sinks retain only validated completed window artifacts.
+    # A failing window never contributes an unverified table to the result.
     for w in sorted(t.evaluation,key=lambda w:(w.spec.day,w.spec.window_open)):
-        _,close,_,_ = grid_for(w.spec,w.lineage)
-        o = OutcomeSpec(recipe.horizon_minutes,pd.Timestamp(close,unit='ns',tz='UTC'),
-                        t.score_asof)
-        f = _build(w,recipe,o)
-        tables.append(f.labels)
-    if not tables:
-        return pd.DataFrame({'outcome_state':pd.array([],dtype='string[python]'),
-                             'target':pd.array([],dtype='Int8')},
-                            index=prepared.evaluation_X.index.copy(deep=True))
-    z = pd.concat(tables,verify_integrity=True)
-    index = z.index.droplevel('horizon_minutes')
-    if not index.equals(prepared.evaluation_X.index):
+        key = (w.spec.day,w.spec.window_open)
+        try:
+            _,close,_,_ = grid_for(w.spec,w.lineage)
+            o = OutcomeSpec(recipe.horizon_minutes,pd.Timestamp(close,unit='ns',tz='UTC'),
+                            t.score_asof)
+            f = _build(w,recipe,o)
+            index = f.labels.index.droplevel('horizon_minutes')
+            eval_index = prepared.evaluation_X.index
+            expected = eval_index[(eval_index.get_level_values('session_day')==
+                                   w.spec.day.isoformat()) &
+                                  (eval_index.get_level_values('window_open')==
+                                   w.spec.window_open)]
+            if not index.identical(expected):
+                raise ValueError('window outcomes not aligned to prediction opportunities')
+            out = f.labels[['outcome_state','target']].copy(deep=True)
+            out.index = index.copy(deep=True)
+            digest = table_digest(out)
+            ready = int(out.outcome_state.eq('ready').sum())
+            record = OutcomeWindow(*key,'completed',len(out),ready,digest)
+        except (ValueError,OverflowError,FloatingPointError):
+            progress[key] = OutcomeWindow(*key,'failed',None,None,None)
+            raise
+        tables.append(out)
+        progress[key] = record
+    z = _completed_outcomes(tables,prepared)
+    if not z.index.equals(prepared.evaluation_X.index):
         raise ValueError('evaluation labels not aligned to prediction opportunities')
-    out = z[['outcome_state','target']].copy(deep=True)
-    out.index = index.copy(deep=True)
-    return out
+    return z
 
 
 def _losses(y,p):
@@ -303,8 +348,13 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
     hostile-object sandbox. All reused windows must have identical bars and
     context evidence and compatible decision prefixes. Separate scenarios
     or differing raw market snapshots require separate experiment IDs.
-    Scoring labels are built only after predictions. Scores are descriptive,
-    not evidence of economic value or readiness.
+    Scoring labels are built only after predictions. Verified per-window
+    eligibility counts and completed outcome windows survive later failures.
+    Partial outcome tables carry a digest and explicit incomplete status;
+    never compute whole-trial scores from them. Absent, unprocessed, failed
+    and completed outcome windows have distinct records. Completeness means
+    all supplied evaluation windows were processed, not full market coverage.
+    Scores are descriptive, not evidence of economic value or readiness.
 
     Budget counts logical witness rows including reuse across trials, not
     bytes, CPU time or actual market-data permissions. Caller supplies only
@@ -315,6 +365,12 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
         trials,recipe,evaluation_spec,models,budget)
     results = []
     for t,coverage,input_rows,input_windows in ordered:
+        verified_counts = {}
+        outcome_progress = {(c.day,c.opening):OutcomeWindow(c.day,c.opening,
+                            'not_processed' if c.present else 'absent',
+                            None,None,None) for c in coverage if c.role=='evaluation'}
+        completed_tables = []
+        outcomes_complete = False
         p = None
         z = None
         zh = None
@@ -325,9 +381,10 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
         stage = 'preprocessing'
         status,error,failure = 'completed',None,None
         try:
-            prepared = prepare_fold(t.training,t.evaluation,recipe=recipe,
+            prepared = _prepare_fold(t.training,t.evaluation,recipe=recipe,
                 evaluation_spec=evaluation_spec,outer_index=t.outer_index,
-                inner_index=t.inner_index,evaluation_asof=t.train_asof)
+                inner_index=t.inner_index,evaluation_asof=t.train_asof,
+                verified_counts=verified_counts)
             coverage = prepared.coverage
             stage = 'prediction'
             for i,m in enumerate(models):
@@ -337,8 +394,9 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
                 actual[i] = ModelAttempt(m.model_id,True,result.status)
             p = FoldPredictions(prepared,tuple(predictions))
             stage = 'outcomes'
-            z = _evaluation_outcomes(t,recipe,prepared)
+            z = _evaluation_outcomes(t,recipe,prepared,outcome_progress,completed_tables)
             zh = table_digest(z)
+            outcomes_complete = True
             stage = 'scoring'
             scheduled = sum(c.scheduled for c in coverage if c.role=='evaluation')
             scores = _scores(p.predictions,z,scheduled)
@@ -346,11 +404,18 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
             status,error,failure = 'failed',type(exc).__name__+': '+str(exc),stage
             if prepared is not None and p is None:
                 p = FoldPredictions(prepared,tuple(predictions))
+            if stage=='preprocessing':
+                coverage = tuple(verified_counts.get((c.day,c.opening),c)
+                                 if c.role=='train' else c for c in coverage)
+            if stage=='outcomes' and completed_tables:
+                z = _completed_outcomes(completed_tables,prepared)
+                zh = table_digest(z)
             # A dispatch is a model-level invocation, not necessarily an
             # estimator.fit call (frequency and insufficient classes differ).
         results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
             t.score_asof,status,p,z,zh,scores,error,failure,coverage,
-            tuple(actual),input_rows,input_windows))
+            tuple(actual),input_rows,input_windows,tuple(outcome_progress.values()),
+            outcomes_complete))
     requested = tuple((t.outer_index,t.inner_index) for t,_,_,_ in ordered)
     return Experiment(recipe,evaluation_spec,models,budget,planned,requested,
                       tuple(results),attempts,rows,windows)

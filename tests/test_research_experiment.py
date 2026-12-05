@@ -2,6 +2,7 @@
 import unittest
 from dataclasses import replace
 from math import log
+from datetime import timedelta, timezone
 from unittest.mock import patch
 
 import research_experiment as engine
@@ -213,3 +214,92 @@ class ExperimentTests(unittest.TestCase):
             self.assertEqual(len(row.predictions.predictions),1)
             self.assertEqual([v.status for v in row.attempts],
                              ['ok','dispatch_failed','not_dispatched'])
+
+    def test_verified_eligibility_survives_preparation_failure(self):
+        for minutes in (1,5):
+            t = trial(minutes)
+            a,e = t.training[0],t.evaluation[0]
+            invalid = e.bars.copy()
+            invalid.loc[0,'low'] = 10000
+            def counts(row):
+                return [(c.supplied,c.eligible) for c in row.coverage
+                        if c.role=='train' and c.present]
+            for train,expected in ((a,(12,11)),
+                                   (replace(a,bars=a.bars.iloc[:0]),(12,0)),
+                                   (replace(a,decisions=a.decisions.iloc[:0]),(0,0))):
+                bad = run((replace(t,training=(train,),
+                            evaluation=(replace(e,bars=invalid),)),),minutes)
+                row = bad.results[0]
+                self.assertEqual(row.status,'failed')
+                self.assertEqual(row.failure_stage,'preprocessing')
+                self.assertEqual(counts(row),[expected])
+                self.assertEqual(bad.attempted_models,0)
+            # A later training window fails before replay; its count stays unknown.
+            early = mixed(window('01-18',minutes,n=12))
+            bad_bars = a.bars.copy()
+            bad_bars.loc[0,'low'] = 10000
+            row = run((replace(t,training=(replace(a,bars=bad_bars),early)),),
+                      minutes).results[0]
+            self.assertEqual(counts(row),[(12,11),(12,None)])
+            self.assertEqual(row.failure_stage,'preprocessing')
+
+    def test_partial_outcomes_and_scoring_failure(self):
+        from research_dataset import table_digest
+        for minutes in (1,5):
+            t = trial(minutes)
+            first = t.evaluation[0]
+            later = window('01-24',minutes)
+            control = run((t,),minutes).results[0]
+            self.assertTrue(control.outcomes_complete)
+            self.assertEqual([v.status for v in control.outcome_windows],
+                             ['completed','absent'])
+            both = replace(t,evaluation=(later,first))
+            row = run((both,),minutes).results[0]
+            self.assertEqual(row.failure_stage,'outcomes')
+            self.assertFalse(row.outcomes_complete)
+            self.assertEqual(row.scores,())
+            pd.testing.assert_frame_equal(row.outcomes,control.outcomes)
+            self.assertEqual(row.outcome_hash,table_digest(row.outcomes))
+            self.assertEqual([v.status for v in row.outcome_windows],['completed','failed'])
+            self.assertEqual((row.outcome_windows[0].rows,row.outcome_windows[0].ready),(6,5))
+            self.assertEqual(row.outcome_windows[0].digest,control.outcome_hash)
+            row = run((replace(both,score_asof=t.train_asof),),minutes).results[0]
+            self.assertEqual([v.status for v in row.outcome_windows],['failed','not_processed'])
+            self.assertFalse(row.outcomes_complete)
+            self.assertIsNone(row.outcomes)
+            self.assertIsNone(row.outcome_hash)
+            full = replace(both,score_asof=pd.Timestamp('2024-01-24 15:30',tz='Asia/Kolkata'))
+            with patch.object(engine,'_scores',side_effect=ValueError('scoring failure')):
+                row = run((full,),minutes).results[0]
+            self.assertEqual(row.failure_stage,'scoring')
+            self.assertTrue(row.outcomes_complete)
+            self.assertEqual(len(row.outcomes),12)
+            self.assertEqual(row.outcome_hash,table_digest(row.outcomes))
+            self.assertEqual(row.scores,())
+            self.assertEqual([v.status for v in row.outcome_windows],['completed']*2)
+            empty_first = replace(first,decisions=first.decisions.iloc[:0])
+            row = run((replace(t,evaluation=(later,empty_first)),),minutes).results[0]
+            self.assertEqual(row.failure_stage,'outcomes')
+            self.assertFalse(row.outcomes_complete)
+            self.assertIsNotNone(row.outcomes)
+            self.assertTrue(row.outcomes.empty)
+            self.assertEqual(row.outcome_hash,table_digest(row.outcomes))
+            self.assertEqual(row.outcome_windows[0].rows,0)
+            self.assertEqual(row.outcome_windows[0].status,'completed')
+
+    def test_empty_timezone_dtype_identity(self):
+        for minutes in (1,5):
+            first = trial(minutes,inner=0)
+            w = first.evaluation[0]
+            def empty_bars(hours):
+                b = w.bars.iloc[:0].copy()
+                tz = timezone(timedelta(hours=hours),'CST')
+                for c in ('timestamp','available_at'):
+                    b[c] = b[c].dt.tz_convert(tz)
+                return b
+            left = replace(first,evaluation=(replace(w,bars=empty_bars(8)),))
+            right = replace(first,outer_index=1,evaluation=(replace(w,bars=empty_bars(-6)),))
+            with self.assertRaisesRegex(ValueError,'inconsistent reused window'):
+                run((left,right),minutes,models=(MODELS[0],))
+            intact = run((left,replace(left,outer_index=1)),minutes,models=(MODELS[0],))
+            self.assertTrue(all(z.status=='completed' for z in intact.results))

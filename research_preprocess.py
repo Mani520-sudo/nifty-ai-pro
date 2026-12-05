@@ -200,6 +200,15 @@ def _transform(x,fit):
 
 def prepare_fold(training, evaluation, *, recipe, evaluation_spec,
                  outer_index, inner_index, evaluation_asof):
+    """Public synthetic fold builder; no external fit or eligibility inputs."""
+    return _prepare_fold(training,evaluation,recipe=recipe,
+        evaluation_spec=evaluation_spec,outer_index=outer_index,
+        inner_index=inner_index,evaluation_asof=evaluation_asof,
+        verified_counts={})
+
+
+def _prepare_fold(training, evaluation, *, recipe, evaluation_spec,
+                  outer_index, inner_index, evaluation_asof, verified_counts):
     """Build and preprocess one synthetic development fold from raw witnesses.
 
     Common recipe fixes one snapshot, instrument/source, unit, cadence,
@@ -222,6 +231,9 @@ def prepare_fold(training, evaluation, *, recipe, evaluation_spec,
     every expected registered window, even absent or partial; no assertion
     of sufficient coverage or permission to fit an actual model. Returned
     tables are mutable copies and hashes describe build-time contents.
+    Internal verified_counts is a fresh experiment-owned progress sink,
+    never a source of masks, inputs or fitted parameters. Publish a count
+    only after the approved window replay and schema checks have succeeded.
     """
     _recipe(recipe)
     instant(evaluation_asof,'evaluation_asof')
@@ -258,12 +270,14 @@ def prepare_fold(training, evaluation, *, recipe, evaluation_spec,
             raise ValueError('incompatible helper versions')
         versions = f.helper_versions
         mask = ledger.eligible.to_numpy(dtype=bool)
+        count = WindowCount('train',*key,scheduled,len(ledger),int(mask.sum()),True)
+        verified_counts[key] = count
         rows.append(f.X.iloc[mask].copy(deep=True))
         target = f.labels.target.iloc[mask].copy(deep=True)
         target.index = rows[-1].index.copy(deep=True)
         targets.append(target)
         ledgers.append(ledger)
-        coverage.append(WindowCount('train',*key,scheduled,len(ledger),int(mask.sum()),True))
+        coverage.append(count)
     if not rows:
         raise ValueError('no supplied training windows')
     x = pd.concat(rows,verify_integrity=True)
