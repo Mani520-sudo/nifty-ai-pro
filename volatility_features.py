@@ -125,7 +125,8 @@ def cumulative(values):
     return out
 
 
-def segment(rows, atr_period, realized_period, band_period, multiplier):
+def segment(rows, atr_period, realized_period, band_period, multiplier,
+            *, endpoint_only=False):
     closes = [row[3] for row in rows]
     tr = []
     for i, (_, h, l, _) in enumerate(rows):
@@ -137,7 +138,9 @@ def segment(rows, atr_period, realized_period, band_period, multiplier):
     rp = cumulative(squared_returns)
     cp = cumulative(closes)
     sq = cumulative(c*c for c in closes)
-    for i, close in enumerate(closes):
+    positions = range(max(0,len(closes)-1),len(closes)) if endpoint_only else range(len(closes))
+    for i in positions:
+        close = closes[i]
         realized = ratio = None
         if i >= realized_period:
             current = rp[i]-rp[i-realized_period]
@@ -163,7 +166,7 @@ def segment(rows, atr_period, realized_period, band_period, multiplier):
 
 
 def volatility(frame, *, minutes, atr_period, realized_period,
-               band_period, band_multiplier):
+               band_period, band_multiplier, endpoint_only=False):
     """Compute row-aligned features from completed OHLC bars.
 
     Periods count bars. First true range in a contiguous local-date segment
@@ -183,8 +186,14 @@ def volatility(frame, *, minutes, atr_period, realized_period,
     output rejects the input. Warmups are NaN. All windows reset at a gap
     or local-date boundary. Caller establishes rights, completed-bar and
     exchange-calendar admission; no future prices, default trading settings,
-    model integration or trading decisions.
+    model integration or trading decisions. Explicit endpoint_only=True
+    validates the entire frame but emits only the last row of its final
+    contiguous segment, with exact historical states and no rounding of
+    unused historical outputs. Empty input remains empty. Default False
+    retains full-table behavior, including overflow of requested old rows.
     """
+    if type(endpoint_only) is not bool:
+        raise ValueError('endpoint_only must be a Python bool')
     if type(minutes) is not int or minutes not in (1, 5):
         raise ValueError('minutes must be 1 or 5')
     for name, value in (('atr_period', atr_period),
@@ -232,9 +241,13 @@ def volatility(frame, *, minutes, atr_period, realized_period,
                                   Emin=-999999, Emax=999999, capitals=1,
                                   clamp=0, flags=[],
                                   traps=[InvalidOperation, DivisionByZero, Overflow])):
-            for lo, hi in zip(starts, starts[1:]):
+            segments = list(zip(starts, starts[1:]))
+            if endpoint_only:
+                segments = segments[-1:]
+            for lo, hi in segments:
                 output.extend(segment(rows[lo:hi], atr_period, realized_period,
-                                      band_period, multiplier))
+                                      band_period, multiplier, endpoint_only=endpoint_only))
     except OverflowError as exc:
         raise ValueError('volatility feature outside finite float64 range') from exc
-    return pd.DataFrame(output, columns=OUTPUT, index=frame.index, dtype='float64')
+    index = frame.index[-1:] if endpoint_only else frame.index
+    return pd.DataFrame(output, columns=OUTPUT, index=index, dtype='float64')
