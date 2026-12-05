@@ -45,7 +45,8 @@ def output_value(value):
     return finite(float(value))
 
 
-def segment_indicators(c, fast, slow, signal, rsi_period, roc_period, efficiency_period):
+def segment_indicators(c, fast, slow, signal, rsi_period, roc_period, efficiency_period,
+                       *, endpoint_only=False):
     a = smooth(c, fast, 2, fast+1)
     b = smooth(c, slow, 2, slow+1)
     macd = [None] * len(c)
@@ -82,12 +83,14 @@ def segment_indicators(c, fast, slow, signal, rsi_period, roc_period, efficiency
         efficiency[i] = (zero if length == 0 else
                          abs(c[i]-c[i-efficiency_period])/length)
     # Round only at the output boundary, not in recursive states.
-    return (tuple(output_value(v) for v in row)
-            for row in zip(a, b, macd, sig, hist, rsi, roc, efficiency))
+    columns = (a, b, macd, sig, hist, rsi, roc, efficiency)
+    if endpoint_only:
+        columns = tuple(column[-1:] for column in columns)
+    return (tuple(output_value(v) for v in row) for row in zip(*columns))
 
 
 def trend(frame, *, minutes, fast, slow, signal, rsi_period, roc_period,
-          efficiency_period):
+          efficiency_period, endpoint_only=False):
     """Row-aligned float64 indicators on explicitly timestamped close prices.
 
     Require positive finite prices exactly representable in binary64; use
@@ -105,7 +108,14 @@ def trend(frame, *, minutes, fast, slow, signal, rsi_period, roc_period,
     session boundary or nonnative timestamp step. Caller establishes completed
     bars, exchange calendar, source rights and point-in-time eligibility.
     No model integration, defaults, future observations or trading decisions.
+    With explicit endpoint_only=True, validate the entire input as usual,
+    then emit only the final row of the final contiguous segment (empty input
+    stays empty). Historical exact states are retained, but unused historical
+    outputs are not converted to float64. Overflow at the requested endpoint
+    remains an error. Default False retains the full-table contract.
     """
+    if type(endpoint_only) is not bool:
+        raise ValueError('endpoint_only must be a Python bool')
     if type(minutes) is not int or minutes not in (1, 5):
         raise ValueError('minutes must be 1 or 5')
     for name, value in (('fast', fast), ('slow', slow), ('signal', signal),
@@ -142,9 +152,14 @@ def trend(frame, *, minutes, fast, slow, signal, rsi_period, roc_period,
     starts.append(len(c))
     rows = []
     try:
-        for lo, hi in zip(starts, starts[1:]):
+        segments = list(zip(starts, starts[1:]))
+        if endpoint_only:
+            segments = segments[-1:]
+        for lo, hi in segments:
             rows.extend(segment_indicators(c[lo:hi], fast, slow, signal,
-                                           rsi_period, roc_period, efficiency_period))
+                                           rsi_period, roc_period, efficiency_period,
+                                           endpoint_only=endpoint_only))
     except OverflowError as exc:
         raise ValueError('indicator outside finite float64 range') from exc
-    return pd.DataFrame(rows, columns=OUTPUT, index=frame.index, dtype='float64')
+    index = frame.index[-1:] if endpoint_only else frame.index
+    return pd.DataFrame(rows, columns=OUTPUT, index=index, dtype='float64')
