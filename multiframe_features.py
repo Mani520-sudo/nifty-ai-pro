@@ -35,7 +35,7 @@ def emit(x):
     return v
 
 
-def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
+def multiframe(frame, *, minutes, lookback, decision_delay_seconds, decisions=None):
     """One aligned output row per observed native close.
 
     Native input is one instrument and one cadence (1 or 5 minutes).
@@ -70,16 +70,24 @@ def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
     single-instrument lineage, version availability, source rights and
     admission; this is not a market data reader or live decision engine.
     No input mutation or existing feature-schema changes.
+    Optional explicit decisions is a DataFrame with bar_close and cutoff,
+    ordered unique native closes (including absent source bars), aware times,
+    and close <= cutoff < close + native step. In this mode pass None for
+    decision_delay_seconds. Output aligns to decision rows, not source rows.
+    The default observed-close API and its delay semantics remain unchanged.
     """
     if type(minutes) is not int or minutes not in (1, 5):
         raise ValueError('minutes must be 1 or 5')
     period('lookback', lookback)
-    if type(decision_delay_seconds) is not int or decision_delay_seconds < 0:
-        raise ValueError('decision delay must be nonnegative integer seconds')
-    try:
-        delay = pd.Timedelta(seconds=decision_delay_seconds)
-    except (OverflowError, ValueError) as exc:
-        raise ValueError('decision delay outside supported range') from exc
+    if decisions is None:
+        if type(decision_delay_seconds) is not int or decision_delay_seconds < 0:
+            raise ValueError('decision delay must be nonnegative integer seconds')
+        try:
+            delay = pd.Timedelta(seconds=decision_delay_seconds)
+        except (OverflowError, ValueError) as exc:
+            raise ValueError('decision delay outside supported range') from exc
+    elif decision_delay_seconds is not None:
+        raise ValueError('explicit cutoffs and fixed delay are mutually exclusive')
     if not frame.columns.is_unique or not {
             'timestamp', 'available_at', *OHLC}.issubset(frame.columns):
         raise ValueError('missing or duplicate required columns')
@@ -102,9 +110,9 @@ def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
 
     # Establish registered window origin and native grid by local date.
     grids = {}
-    locations = []
     step = pd.Timedelta(minutes=minutes)
-    for stamp in t:
+
+    def origin_for(stamp):
         day = stamp.date()
         if day not in grids:
             schedule = calendar_day(day)
@@ -121,7 +129,27 @@ def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
             grids[day] = grid
         if stamp not in grids[day]:
             raise ValueError('native close outside registered grid')
-        locations.append(grids[day][stamp])
+        return grids[day][stamp]
+
+    # Validate every source location, including still-future rows.
+    locations = [origin_for(stamp) for stamp in t]
+    if decisions is None:
+        decision_times = t
+        cutoffs = None
+        index = frame.index
+    else:
+        if (not isinstance(decisions,pd.DataFrame) or not decisions.columns.is_unique
+                or set(decisions.columns)!={'bar_close','cutoff'}):
+            raise ValueError('invalid explicit decision columns')
+        decision_times = times(decisions,'bar_close')
+        cutoffs = times(decisions,'cutoff','UTC')
+        if decision_times.duplicated().any() or not decision_times.is_monotonic_increasing:
+            raise ValueError('explicit decisions must be ordered and unique')
+        for stamp,cutoff in zip(decision_times,cutoffs):
+            if not stamp<=cutoff<stamp+step:
+                raise ValueError('explicit cutoff outside native interval')
+        locations = [origin_for(stamp) for stamp in decision_times]
+        index = decisions.index
 
     # Mapping can include later rows but each lookup is explicitly bounded
     # by the current native close. Availability is tested at each decision.
@@ -143,12 +171,15 @@ def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
         return (values[0][0],max(v[1] for v in values),
                 min(v[2] for v in values),values[-1][3])
 
-    for stamp,origin in zip(t,locations):
-        try:
-            # Cutoff is an absolute instant, not a local wall-clock value.
-            decision = stamp.tz_convert('UTC').as_unit('ns')+delay
-        except (OverflowError, ValueError) as exc:
-            raise ValueError('decision cutoff outside supported range') from exc
+    for i,(stamp,origin) in enumerate(zip(decision_times,locations)):
+        if cutoffs is None:
+            try:
+                # Cutoff is an absolute instant, not a local wall-clock value.
+                decision = stamp.tz_convert('UTC').as_unit('ns')+delay
+            except (OverflowError, ValueError) as exc:
+                raise ValueError('decision cutoff outside supported range') from exc
+        else:
+            decision = cutoffs.iloc[i]
         directions = []
         for width in FRAMES:
             bar = end = ret = direction = None
@@ -191,7 +222,7 @@ def multiframe(frame, *, minutes, lookback, decision_delay_seconds):
                 agreement = 'mixed'
         data['agreement_state'].append(agreement)
 
-    out = pd.DataFrame(index=frame.index)
+    out = pd.DataFrame(index=index)
     for name,values in data.items():
         if name.endswith('_bar_close'):
             out[name] = pd.array(values,dtype=pd.DatetimeTZDtype(unit='ns',tz=IST))
