@@ -58,6 +58,8 @@ class Score:
 class TrialResult:
     outer_index: int
     inner_index: int | None
+    train_asof: pd.Timestamp
+    score_asof: pd.Timestamp
     status: str
     predictions: object | None
     outcomes: pd.DataFrame | None
@@ -121,8 +123,8 @@ def _preflight(trials,recipe,spec,models,budget):
             wmap = _windows(windows,_expected(days,recipe.minutes),recipe)
             counts[1] += len(wmap)
             for w in wmap.values():
-                for table in (w.bars,w.decisions,w.context):
-                    if table is None and table is w.context:
+                for name,table in (('bars',w.bars),('decisions',w.decisions),('context',w.context)):
+                    if table is None and name=='context':
                         continue
                     if not isinstance(table,pd.DataFrame):
                         raise ValueError('raw witness frame required')
@@ -216,6 +218,7 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
         trials,recipe,evaluation_spec,models,budget)
     results = []
     for t in ordered:
+        p = None
         try:
             p = predict_fold(t.training,t.evaluation,recipe=recipe,
                 evaluation_spec=evaluation_spec,outer_index=t.outer_index,
@@ -223,14 +226,14 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
             z = _evaluation_outcomes(t,recipe,p.prepared)
             scheduled = sum(c.scheduled for c in p.prepared.coverage if c.role=='evaluation')
             scores = _scores(p.predictions,z,scheduled)
-            results.append(TrialResult(t.outer_index,t.inner_index,'completed',
-                p,z,table_digest(z),scores,None))
+            results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
+                t.score_asof,'completed',p,z,table_digest(z),scores,None))
         except (ValueError,OverflowError,FloatingPointError) as exc:
             # Record invalid synthetic inputs or numerical failures. Do not
             # silently retry or substitute a candidate. Unexpected programming
             # exceptions propagate so the regression suite can expose them.
-            results.append(TrialResult(t.outer_index,t.inner_index,'failed',
-                None,None,None,(),type(exc).__name__+': '+str(exc)))
+            results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
+                t.score_asof,'failed',p,None,None,(),type(exc).__name__+': '+str(exc)))
     requested = tuple((t.outer_index,t.inner_index) for t in ordered)
     return Experiment(recipe,evaluation_spec,models,budget,planned,requested,
                       tuple(results),attempts,rows,windows)
