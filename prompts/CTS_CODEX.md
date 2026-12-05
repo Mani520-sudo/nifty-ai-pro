@@ -16,7 +16,7 @@ Act as an independent software and numerical-methods reviewer. Review the exact 
 
 ## Scope and environment
 
-Proceed only if your employer permits this use of the CTS Codex environment for public, personal-project code review. Use only the public repository, synthetic inputs and approved tools. Do not access, disclose, or transfer employer/client files, credentials, private market data, personal tokens, local machine identity or sealed holdout data. No broker requests, model training, real trades, purchases or new services. Do not bypass organizational restrictions. If the necessary access is unavailable or prohibited, report BLOCKED.
+Use only the public repository and synthetic inputs. Do not access or disclose unrelated files, credentials, private market data, personal tokens, local machine identity or sealed holdout data. No broker requests, model training, real trades, purchases or new services. Respect existing access restrictions; report unavailable checks accurately.
 
 ## Review procedure
 
@@ -30,7 +30,7 @@ Proceed only if your employer permits this use of the CTS Codex environment for 
 
 ## Required verdict
 
-Post a complete review as a comment on **GitHub issue #11**, if permitted. If posting is unavailable, return the complete review text for the owner to post. Include:
+Return the complete review directly in this chat, ready for the owner to post on **GitHub issue #11**. Do not publish externally. Include:
 
 - `APPROVE`, `CHANGES REQUIRED`, or `BLOCKED` for **RESEARCH-004 revision 2** specifically.
 - Verified base SHA, reviewed revision/comment, blob checks and patch applicability.
