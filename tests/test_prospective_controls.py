@@ -158,17 +158,35 @@ class Controls(unittest.TestCase):
             j.spend('2000-01-04','REST',1,3)
 
     def test_review_lifetime_code_and_news(self):
+        machine = '0123456789abcdef0123456789abcdef'
+        machine_file = self.root/'synthetic-machine-id'
+        machine_file.write_text(machine+'\n')
+
+        def fixture_path(value, *args, **kwargs):
+            if value == '/etc/machine-id':
+                return machine_file
+            return Path(value, *args, **kwargs)
+
         fixture = dict(scope_sha256=digest(self.scope), machine_sha256=r.sha256(
-            Path('/etc/machine-id').read_text().strip().encode()).hexdigest(), incremental_inr=0,
+            machine.encode()).hexdigest(), incremental_inr=0,
             reviewer='synthetic', rights_evidence='synthetic', entitlement_evidence='synthetic',
             approved_at=self.open.isoformat(), expires_at=self.close.isoformat(), rights_id='fixture',
             raw_frames=True, code_sha256=r.code_digest(), **dict.fromkeys(r.PERMISSIONS,True))
-        with patch.object(r,'load',return_value=fixture):
+        with patch.object(r,'load',return_value=fixture), patch.object(r,'Path',side_effect=fixture_path):
             self.assertEqual(r.approval(self.root,self.scope,self.open),self.close)
             for change in ({'expires_at':(self.open+timedelta(days=31)).isoformat()},
-                           {'code_sha256':'stale'},{'raw_frames':False}):
+                           {'code_sha256':'stale'},{'raw_frames':False},
+                           {'machine_sha256':'0'*64}):
                 with self.subTest(change=change), patch.dict(fixture,change), self.assertRaises(Halt):
                     r.approval(self.root,self.scope,self.open)
+            machine_file.write_text('\n')
+            with self.assertRaises(Halt):
+                r.approval(self.root,self.scope,self.open)
+            machine_file.unlink()
+            with self.assertRaises(FileNotFoundError):
+                r.approval(self.root,self.scope,self.open)
+            machine_file.write_text(machine+'\n')
+            self.assertEqual(r.approval(self.root,self.scope,self.open),self.close)
             self.scope['news'] = {}
             with patch.dict(fixture,{'scope_sha256':digest(self.scope)}), self.assertRaises(Halt):
                 r.approval(self.root,self.scope,self.open)
