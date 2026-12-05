@@ -1,17 +1,18 @@
 # NIFTY AI PRO — CTS Codex review inbox
 
-## Current task: RESEARCH-018 revision 1
+## Current task: RESEARCH-019 revision 1
 
-READ-ONLY consolidated synthetic feature-engine acceptance and training-readiness audit. Full assignment: https://github.com/Mani520-sudo/nifty-ai-pro/issues/25
+Independent review of synthetic dataset contract and separate outcome ledger. Complete exact patch and dependency identities: https://github.com/Mani520-sudo/nifty-ai-pro/issues/26
 
-Research base: `1d321f4a3382dd94b2c1af982bd9fe6c4e23664f`. Main policy anchor: `3fcd8f5cc3aa196d3ef42e4083c35ac416a7bad7`.
+Research base: `1d321f4a3382dd94b2c1af982bd9fe6c4e23664f`
+Consolidated engine audit: https://github.com/Mani520-sudo/nifty-ai-pro/blob/review/cts-results/reviews/RESEARCH-018-r1.md
 
-Read the full issue. Use a disposable detached checkout, public source and generated synthetic fixtures only. Verify approved integration identities and run the 117 reviewed synthetic tests once. Use compact deterministic scripts for end-to-end seam checks across the final feature candidate, separate P2 outcomes and all six feature-side tables. Check schema, causality, provenance, missingness, schedule, context and label isolation; benchmark representative synthetic windows and identify compatibility risks. Do not repeat all prior independent formula reviews.
+Use public source and generated synthetic fixtures only, disposable detached checkout. Verify pinned identities and exact fenced UTF-8 diff length/SHA-256 (normalize CRLF to LF, retain final LF); git apply --check and apply unmodified. Only research_dataset.py and tests/test_research_dataset.py added.
 
-Reconcile exact training blockers against RESEARCH-010 and public tracked artifacts/metadata. Do not reconstruct missing originals, infer historical releases from receipt time, or claim local evidence has been checked. Produce the shortest safe implementation plan for dataset contract, chronological evaluation, training-only transforms and bounded automated model experiments. Keep direction and option economic validation separate.
+Review the dataset seam, not the previously approved formulas. Independently verify composite keys (snapshot, source, instrument, registered window, native cadence, exact close/cutoff), horizon-specific label keys, collisions and duplicate rejection, scheduled denominator, local labels, all six feature-side tables and separate outcome parity. Check explicit 68/71 ordered schema, nullable categorical/boolean fields, missingness, empty input, disabled/enabled context, prefix/future and later-label independence, table hash canonicalization including signed zero, row/column order and types, index ownership and mutation detection limitations. Check Decimal conversion before float rounding, exact represented values, underflow/overflow, mixed scalar rejection, unknown releases, wrong lineage/partition. Distinguish declared synthetic namespace from authenticated snapshot and hashes from signatures; no authorization is conferred. Review documented limits on combining incompatible windows/configurations.
 
-No source patch, source commits or merges. No real data, acquisition, broker calls, secrets, confidential data, holdout access, model fitting, spending or live decisions. Respect access restrictions. Preserve current risk and budget constraints. Conserve premium credits: focus reasoning on new cross-layer risks and missing prerequisites, run deterministic tests once, avoid redundant analyses without reducing acceptance criteria.
+Conserve premium credits: focus on new code, deterministic independent checks, one final run of six proposed plus 117 prior regression methods. Report actual commands, exact artifacts, independent counts, defects and limitations. Do not weaken approval gates.
 
-Publish complete independent report at `reviews/RESEARCH-018-r1.md` on `review/cts-results` using authorized write access. Commit only the review Markdown, preserve prior reports, verify remote file and return link and SHA. If unavailable, return report in chat.
+No real data, fitting, broker calls, acquisitions, paid resources, credentials, private or employer data, holdout access, source commits or merges. Respect access restrictions. Missing original artifacts and authentic release/rights evidence remain independent blockers. Publish complete Markdown only at `reviews/RESEARCH-019-r1.md` on `review/cts-results` using authorized write access, preserve previous reviews, verify remote file and return link/SHA. If unavailable return report in chat.
 
-Verdicts separately: APPROVE SYNTHETIC STACK / CHANGES REQUIRED / BLOCKED, and READY / BLOCKED for actual training. Include precise evidence, test results, unresolved blockers and smallest next implementation or owner action. This task does not itself authorize training.
+Verdict APPROVE / CHANGES REQUIRED / BLOCKED for exact synthetic patch. Author has not executed tests. No actual training or source admission authorized.
