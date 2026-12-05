@@ -2,6 +2,9 @@
 import unittest
 from dataclasses import replace
 from math import log
+from unittest.mock import patch
+
+import research_experiment as engine
 
 import pandas as pd
 import numpy as np
@@ -103,3 +106,110 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(empty.scores[0].supplied,0)
         self.assertEqual(empty.scores[0].scheduled,750)
         self.assertIsNone(empty.scores[0].brier)
+
+    def test_cross_trial_snapshot_consistency(self):
+        for minutes in (1,5):
+            first = trial(minutes,inner=0)
+            w = first.evaluation[0]
+            reversed_bars = w.bars.copy()
+            for col in ('open','high','low','close'):
+                reversed_bars[col] = w.bars[col].to_numpy()[::-1]
+            second = replace(first,outer_index=1,
+                             evaluation=(replace(w,bars=reversed_bars),))
+            with self.assertRaisesRegex(ValueError,'inconsistent reused window'):
+                run((first,second),minutes,models=(MODELS[0],))
+            same = replace(first,outer_index=1)
+            out = run((same,first),minutes,models=(MODELS[0],))
+            self.assertEqual([r.status for r in out.results],['completed']*2)
+            pd.testing.assert_frame_equal(out.results[0].outcomes,out.results[1].outcomes)
+            # A decision prefix can grow while the raw market evidence stays fixed.
+            shorter = replace(same,evaluation=(replace(w,decisions=w.decisions.iloc[:3]),))
+            out = run((shorter,first),minutes,models=(MODELS[0],))
+            pd.testing.assert_frame_equal(out.results[0].outcomes.iloc[:3],
+                                          out.results[1].outcomes)
+            # The same window may reappear in a later expanding training role.
+            first = trial(minutes)
+            w = first.evaluation[0]
+            changed = w.bars.copy()
+            for col in ('open','high','low','close'):
+                changed[col] = w.bars[col].to_numpy()[::-1]
+            later = replace(first,outer_index=1,training=(replace(w,bars=changed),),
+                evaluation=(window('01-29',minutes),),
+                train_asof=pd.Timestamp('2024-01-29 09:15',tz='Asia/Kolkata'),
+                score_asof=pd.Timestamp('2024-01-29 15:30',tz='Asia/Kolkata'))
+            with self.assertRaisesRegex(ValueError,'inconsistent reused window'):
+                run((first,later),minutes,models=(MODELS[0],))
+            intact = run((first,replace(later,training=(w,))),minutes,models=(MODELS[0],))
+            self.assertEqual([r.status for r in intact.results],['completed']*2)
+
+    def test_captured_inputs_survive_interstage_caller_edits(self):
+        for minutes in (1,5):
+            t = trial(minutes)
+            intact = run((t,),minutes)
+            w = t.evaluation[0]
+            original = engine._evaluation_outcomes
+            def mutate_after_prediction(*args,**kwargs):
+                for col in ('open','high','low','close'):
+                    w.bars[col] = w.bars[col].to_numpy()[::-1]
+                return original(*args,**kwargs)
+            with patch.object(engine,'_evaluation_outcomes',side_effect=mutate_after_prediction):
+                changed = run((t,),minutes)
+            pd.testing.assert_frame_equal(intact.results[0].outcomes,changed.results[0].outcomes)
+            self.assertEqual(intact.results[0].scores,changed.results[0].scores)
+            t = trial(minutes)
+            w = t.evaluation[0]
+            prefix = w.decisions.iloc[:3].copy()
+            t = replace(t,evaluation=(replace(w,decisions=prefix),))
+            original = engine._preflight
+            def mutate_after_preflight(*args,**kwargs):
+                admitted = original(*args,**kwargs)
+                for i in range(3,6):
+                    prefix.loc[i] = w.decisions.loc[i]
+                return admitted
+            with patch.object(engine,'_preflight',side_effect=mutate_after_preflight):
+                result = run((t,),minutes,budget=Budget(1,3,33,2))
+            self.assertEqual(result.input_rows,33)
+            self.assertEqual(result.results[0].status,'completed',result.results[0].error)
+            self.assertEqual(result.results[0].scores[0].supplied,3)
+            self.assertEqual(len(prefix),6)
+
+    def test_failed_trial_coverage_and_dispatch(self):
+        for minutes in (1,5):
+            t = trial(minutes)
+            a,e = t.training[0],t.evaluation[0]
+            empty = a.decisions.iloc[:0]
+            left = replace(t,training=(replace(a,bars=a.bars.iloc[:0],decisions=empty),))
+            right = replace(t,training=(replace(a,bars=a.bars.iloc[:6],decisions=empty),),
+                            evaluation=(replace(e,decisions=e.decisions.iloc[:0]),))
+            x,y = run((left,),minutes),run((right,),minutes)
+            self.assertEqual(x.input_rows,y.input_rows)
+            for result,supplied in ((x,6),(y,0)):
+                self.assertEqual(result.reserved_attempts,3)
+                self.assertEqual(result.attempted_models,0)
+                self.assertEqual(result.skipped_models,3)
+                row = result.results[0]
+                self.assertEqual(row.failure_stage,'preprocessing')
+                self.assertEqual(sum(c.supplied for c in row.coverage if c.role=='evaluation'),supplied)
+                self.assertEqual(sum(c.scheduled for c in row.coverage if c.role=='evaluation'),750//minutes)
+                self.assertTrue(all(not a.attempted for a in row.attempts))
+            bad = run((replace(t,score_asof=t.train_asof),),minutes)
+            row = bad.results[0]
+            self.assertEqual(row.failure_stage,'outcomes')
+            self.assertEqual(bad.attempted_models,3)
+            self.assertEqual(len(row.predictions.predictions),3)
+            self.assertEqual(len(row.coverage),len(row.predictions.prepared.coverage))
+            # Explicit dispatch failure preserves earlier results and later skips.
+            original = engine._predict
+            def fail_second(prepared,model):
+                if model.model_id=='logistic':
+                    raise ValueError('synthetic dispatch failure')
+                return original(prepared,model)
+            with patch.object(engine,'_predict',side_effect=fail_second):
+                bad = run((t,),minutes)
+            row = bad.results[0]
+            self.assertEqual(row.failure_stage,'prediction')
+            self.assertEqual(bad.attempted_models,2)
+            self.assertEqual(bad.skipped_models,1)
+            self.assertEqual(len(row.predictions.predictions),1)
+            self.assertEqual([v.status for v in row.attempts],
+                             ['ok','dispatch_failed','not_dispatched'])

@@ -1,18 +1,19 @@
 """Bounded synthetic experiment rehearsal; never a real-data training gate."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from math import fsum,log,log1p
 
 import numpy as np
 import pandas as pd
 
 from research_dataset import table_digest
-from research_evaluation import plan_evaluation
+from research_evaluation import plan_evaluation, _label_token
 from research_outcomes import OutcomeSpec,instant
 from research_integration import grid_for
-from research_preprocess import _build,_recipe,_expected,_windows
-from research_models import predict_fold,_validate_models
+from research_preprocess import _build,_recipe,_expected,_windows,prepare_fold,WindowCount
+from research_models import FoldPredictions,_predict,_validate_models
 
-EXPERIMENT_VERSION = 'synthetic-bounded-rehearsal-v1'
+EXPERIMENT_VERSION = 'synthetic-bounded-rehearsal-v2'
 EPSILON = 1e-15
 BLOCKERS = ('synthetic_inputs_only','original_artifacts_not_authenticated',
             'historical_release_and_rights_not_authenticated',
@@ -55,6 +56,13 @@ class Score:
 
 
 @dataclass(frozen=True)
+class ModelAttempt:
+    model_id: str
+    attempted: bool
+    status: str
+
+
+@dataclass(frozen=True)
 class TrialResult:
     outer_index: int
     inner_index: int | None
@@ -66,6 +74,11 @@ class TrialResult:
     outcome_hash: str | None
     scores: tuple
     error: str | None
+    failure_stage: str | None
+    coverage: tuple
+    attempts: tuple
+    input_rows: int
+    input_windows: int
 
 
 @dataclass(frozen=True)
@@ -84,6 +97,14 @@ class Experiment:
     real_training_authorized: bool = False
     version: str = EXPERIMENT_VERSION
 
+    @property
+    def attempted_models(self):
+        return sum(a.attempted for r in self.results for a in r.attempts)
+
+    @property
+    def skipped_models(self):
+        return self.reserved_attempts-self.attempted_models
+
 
 def _budget(b):
     if type(b) is not Budget:
@@ -92,6 +113,57 @@ def _budget(b):
                     (b.max_input_rows,20000),(b.max_windows,128)):
         if type(val) is not int or not 1<=val<=cap:
             raise ValueError('budget outside synthetic rehearsal limits')
+
+
+def _raw_token(v):
+    if type(v) is Decimal:
+        return ('decimal',v.as_tuple())
+    return _label_token(v)
+
+
+def _evidence(table):
+    """Exact represented column values; positional caller index is not market identity."""
+    if table is None:
+        return None
+    if not table.columns.is_unique or not all(type(c) is str for c in table.columns):
+        raise ValueError('invalid witness columns')
+    cols = sorted(table.columns)
+    return (tuple((c,repr(table[c].dtype)) for c in cols),
+            tuple(tuple(_raw_token(v) for v in row)
+                  for row in table[cols].itertuples(index=False,name=None)))
+
+
+def _capture(table):
+    if table is None:
+        return None
+    if type(table) is not pd.DataFrame:
+        raise ValueError('ordinary raw witness frame required')
+    out = table.copy(deep=True)
+    out.index = table.index.copy(deep=True)
+    out.columns = table.columns.copy(deep=True)
+    return out
+
+
+def _bind(w,registry):
+    """One fixed market witness per window, all roles and vintages.
+
+    Permit compatible decision prefixes and different as-of visibility of
+    the same raw evidence. Do not merge different raw bar or context
+    snapshots: even a missing native slot can change a ready outcome.
+    Reuse with more bars/context records needs a new experiment snapshot.
+    """
+    key = (w.spec.day,w.spec.window_open)
+    bars,context,decisions = (_evidence(w.bars),_evidence(w.context),_evidence(w.decisions))
+    old = registry.get(key)
+    if old is not None:
+        ob,oc,od = old
+        n = min(len(od[1]),len(decisions[1]))
+        if (bars!=ob or context!=oc or decisions[0]!=od[0]
+                or decisions[1][:n]!=od[1][:n]):
+            raise ValueError('inconsistent reused window evidence')
+        if len(od[1])>=len(decisions[1]):
+            return
+    registry[key] = (bars,context,decisions)
 
 
 def _preflight(trials,recipe,spec,models,budget):
@@ -106,7 +178,7 @@ def _preflight(trials,recipe,spec,models,budget):
         raise ValueError('model attempt budget exceeded')
     planned = tuple((i,j) for i,p in enumerate(plan.inner)
                     for j in (*range(len(p)),None))
-    seen,counts = set(),[0,0]
+    seen,counts,registry,captured = set(),[0,0],{},[]
     for t in trials:
         if (type(t) is not Trial or type(t.outer_index) is not int
                 or (t.inner_index is not None and type(t.inner_index) is not int)):
@@ -119,26 +191,46 @@ def _preflight(trials,recipe,spec,models,budget):
             raise ValueError('scoring precedes training evaluation')
         f = (plan.outer[t.outer_index] if t.inner_index is None
              else plan.inner[t.outer_index][t.inner_index])
-        for windows,days in ((t.training,f.train_days),(t.evaluation,f.test_days)):
-            wmap = _windows(windows,_expected(days,recipe.minutes),recipe)
-            counts[1] += len(wmap)
-            for w in wmap.values():
+        roles,coverage,local = [],[],[0,0]
+        for role,windows,days in (('train',t.training,f.train_days),
+                                   ('evaluation',t.evaluation,f.test_days)):
+            expected = _expected(days,recipe.minutes)
+            wmap = _windows(windows,expected,recipe)
+            owned = []
+            for k,scheduled in expected.items():
+                w = wmap.get(k)
+                if w is None:
+                    coverage.append(WindowCount(role,*k,scheduled,0,
+                        0 if role=='train' else None,False))
+                    continue
+                local[1] += 1
                 for name,table in (('bars',w.bars),('decisions',w.decisions),('context',w.context)):
                     if table is None and name=='context':
                         continue
-                    if not isinstance(table,pd.DataFrame):
-                        raise ValueError('raw witness frame required')
-                    counts[0] += len(table)
-        if counts[0]>budget.max_input_rows or counts[1]>budget.max_windows:
-            raise ValueError('input budget exceeded')
+                    if type(table) is not pd.DataFrame:
+                        raise ValueError('ordinary raw witness frame required')
+                    local[0] += len(table)
+                if (counts[0]+local[0]>budget.max_input_rows
+                        or counts[1]+local[1]>budget.max_windows):
+                    raise ValueError('input budget exceeded')
+                owned_w = replace(w,bars=_capture(w.bars),
+                                  decisions=_capture(w.decisions),context=_capture(w.context))
+                _bind(owned_w,registry)
+                owned.append(owned_w)
+                coverage.append(WindowCount(role,*k,scheduled,len(owned_w.decisions),None,True))
+            roles.append(tuple(owned))
+        counts[0] += local[0]
+        counts[1] += local[1]
+        captured.append((replace(t,training=roles[0],evaluation=roles[1]),
+                         tuple(coverage),*local))
     # Canonical order, never ordering trials by observed scores.
     order = {k:i for i,k in enumerate(planned)}
-    ordered = tuple(sorted(trials,key=lambda t:order[(t.outer_index,t.inner_index)]))
+    ordered = tuple(sorted(captured,key=lambda item:order[(item[0].outer_index,item[0].inner_index)]))
     return plan,planned,ordered,attempts,*counts
 
 
 def _evaluation_outcomes(t,recipe,prepared):
-    # Scoring receives fresh raw evaluation witnesses after model predictions.
+    # Scoring receives the same owned raw evaluation witnesses after predictions.
     # Build outcomes using exactly the common recipe and separate scoring
     # as-of. Evaluation labels never enter preprocessing or estimator fit.
     tables = []
@@ -202,12 +294,17 @@ def _scores(predictions,labels,scheduled):
 def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
     """Run predeclared synthetic folds, with a bounded attempt/input budget.
 
-    Every requested model is attempted once per selected fold, no search or
-    retry, no score-based selection and no fit on test outcomes. All planned
-    fold identities are retained even if not requested. A failure is retained,
-    never replaced by a fabricated result. Separate label and prediction
-    coverage denominators are explicit. Scores are descriptive synthetic
-    point estimates, not evidence of economic value or readiness.
+    Reserve one dispatch per model per selected fold; track actual dispatches
+    (including one-class skips inside a model), unattempted models, failure
+    stage and known coverage. No search, retry, score-based selection or
+    fit on test outcomes. Capture ordinary DataFrames before execution;
+    caller must not mutate them during initial capture. Subsequent ordinary
+    caller edits cannot change captured market evidence. This is not a
+    hostile-object sandbox. All reused windows must have identical bars and
+    context evidence and compatible decision prefixes. Separate scenarios
+    or differing raw market snapshots require separate experiment IDs.
+    Scoring labels are built only after predictions. Scores are descriptive,
+    not evidence of economic value or readiness.
 
     Budget counts logical witness rows including reuse across trials, not
     bytes, CPU time or actual market-data permissions. Caller supplies only
@@ -217,23 +314,43 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
     plan,planned,ordered,attempts,rows,windows = _preflight(
         trials,recipe,evaluation_spec,models,budget)
     results = []
-    for t in ordered:
+    for t,coverage,input_rows,input_windows in ordered:
         p = None
+        z = None
+        zh = None
+        scores = ()
+        prepared = None
+        predictions = []
+        actual = [ModelAttempt(m.model_id,False,'not_dispatched') for m in models]
+        stage = 'preprocessing'
+        status,error,failure = 'completed',None,None
         try:
-            p = predict_fold(t.training,t.evaluation,recipe=recipe,
+            prepared = prepare_fold(t.training,t.evaluation,recipe=recipe,
                 evaluation_spec=evaluation_spec,outer_index=t.outer_index,
-                inner_index=t.inner_index,evaluation_asof=t.train_asof,models=models)
-            z = _evaluation_outcomes(t,recipe,p.prepared)
-            scheduled = sum(c.scheduled for c in p.prepared.coverage if c.role=='evaluation')
+                inner_index=t.inner_index,evaluation_asof=t.train_asof)
+            coverage = prepared.coverage
+            stage = 'prediction'
+            for i,m in enumerate(models):
+                actual[i] = ModelAttempt(m.model_id,True,'dispatch_failed')
+                result = _predict(prepared,m)
+                predictions.append(result)
+                actual[i] = ModelAttempt(m.model_id,True,result.status)
+            p = FoldPredictions(prepared,tuple(predictions))
+            stage = 'outcomes'
+            z = _evaluation_outcomes(t,recipe,prepared)
+            zh = table_digest(z)
+            stage = 'scoring'
+            scheduled = sum(c.scheduled for c in coverage if c.role=='evaluation')
             scores = _scores(p.predictions,z,scheduled)
-            results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
-                t.score_asof,'completed',p,z,table_digest(z),scores,None))
         except (ValueError,OverflowError,FloatingPointError) as exc:
-            # Record invalid synthetic inputs or numerical failures. Do not
-            # silently retry or substitute a candidate. Unexpected programming
-            # exceptions propagate so the regression suite can expose them.
-            results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
-                t.score_asof,'failed',p,None,None,(),type(exc).__name__+': '+str(exc)))
-    requested = tuple((t.outer_index,t.inner_index) for t in ordered)
+            status,error,failure = 'failed',type(exc).__name__+': '+str(exc),stage
+            if prepared is not None and p is None:
+                p = FoldPredictions(prepared,tuple(predictions))
+            # A dispatch is a model-level invocation, not necessarily an
+            # estimator.fit call (frequency and insufficient classes differ).
+        results.append(TrialResult(t.outer_index,t.inner_index,t.train_asof,
+            t.score_asof,status,p,z,zh,scores,error,failure,coverage,
+            tuple(actual),input_rows,input_windows))
+    requested = tuple((t.outer_index,t.inner_index) for t,_,_,_ in ordered)
     return Experiment(recipe,evaluation_spec,models,budget,planned,requested,
                       tuple(results),attempts,rows,windows)
