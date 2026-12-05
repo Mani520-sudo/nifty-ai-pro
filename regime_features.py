@@ -49,7 +49,7 @@ def output_value(value):
 
 def segment(closes, trend_period, volatility_period, shock_period,
             sideways_max, trend_min, chop_max, efficiency_min,
-            contraction, expansion, shock_multiple):
+            contraction, expansion, shock_multiple, *, endpoint_only=False):
     zero = Fraction(0)
     # Prefix absolute price path is exact; return energy uses exact windows
     # rather than retaining all earlier denominators in a cumulative sum.
@@ -59,7 +59,9 @@ def segment(closes, trend_period, volatility_period, shock_period,
     path = [zero]
     for move in moves:
         path.append(path[-1]+abs(move))
-    for i, close in enumerate(closes):
+    positions = range(max(0,len(closes)-1),len(closes)) if endpoint_only else range(len(closes))
+    for i in positions:
+        close = closes[i]
         net = signed = vc = sc = None
         trend_state = volatility_state = shock_state = None
         if i >= trend_period:
@@ -107,7 +109,7 @@ def segment(closes, trend_period, volatility_period, shock_period,
 
 def regimes(frame, *, minutes, trend_period, volatility_period, shock_period,
             sideways_max, trend_min, chop_max, efficiency_min,
-            contraction, expansion, shock_multiple):
+            contraction, expansion, shock_multiple, endpoint_only=False):
     """Row-aligned experimental descriptors from completed close prices.
 
     Periods count native bars (returns require one extra close). Trend uses
@@ -134,7 +136,13 @@ def regimes(frame, *, minutes, trend_period, volatility_period, shock_period,
     missing, not an ordinary/flat label. Reset at gaps and IST date changes.
     Caller establishes source rights, exchange calendar and completed-bar
     availability. No integration, live decision or retrospective labeling.
+    Explicit endpoint_only=True validates the whole input, then emits only
+    the last row of its final contiguous segment without rounding unused
+    historical outputs. Empty input stays empty. Default False retains the
+    full-table behavior and errors for requested historical rows.
     """
+    if type(endpoint_only) is not bool:
+        raise ValueError('endpoint_only must be a Python bool')
     if type(minutes) is not int or minutes not in (1,5):
         raise ValueError('minutes must be 1 or 5')
     for name,value in (('trend_period',trend_period),
@@ -177,15 +185,20 @@ def regimes(frame, *, minutes, trend_period, volatility_period, shock_period,
     starts.append(len(closes))
     values,states = [],[]
     try:
-        for lo,hi in zip(starts,starts[1:]):
+        segments = list(zip(starts,starts[1:]))
+        if endpoint_only:
+            segments = segments[-1:]
+        for lo,hi in segments:
             for v,s in segment(closes[lo:hi],trend_period,volatility_period,
                                shock_period,sideways_max,trend_min,chop_max,
-                               efficiency_min,contraction,expansion,shock_multiple):
+                               efficiency_min,contraction,expansion,shock_multiple,
+                               endpoint_only=endpoint_only):
                 values.append(v)
                 states.append(s)
     except OverflowError as exc:
         raise ValueError('regime feature outside finite float64 range') from exc
-    out = pd.DataFrame(values,columns=NUMERIC,index=frame.index,dtype='float64')
+    index = frame.index[-1:] if endpoint_only else frame.index
+    out = pd.DataFrame(values,columns=NUMERIC,index=index,dtype='float64')
     for i,name in enumerate(STATES):
         out[name] = pd.array([row[i] for row in states],dtype='string[python]')
     return out
