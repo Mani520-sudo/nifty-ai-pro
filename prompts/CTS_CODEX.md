@@ -1,31 +1,26 @@
 # NIFTY AI PRO — CTS Codex review inbox
 
-Always fetch the latest instructions before a new review. Review only the current task and exact pinned revision. Instructions only; no continuous polling or background work requested.
+Fetch latest instructions for each assignment. Review only current pinned task. No continuous polling or background work requested.
 
-## Current task: RESEARCH-014, revision 2
+## Current task: RESEARCH-015, revision 1
 
-Independent review of opt-in synthetic point-in-time trend integration, second incremental P3 family extension. Complete patch: https://github.com/Mani520-sudo/nifty-ai-pro/issues/21
+Independent review of synthetic point-in-time volatility integration (P3). Complete patch and dependency blobs: https://github.com/Mani520-sudo/nifty-ai-pro/issues/22
 
-- Research base: `068a8324d327573f5bd8f8e736f3e4d9d93d31c4`
-- Exact dependency blobs: see issue #21.
-- Approved shape integration: https://github.com/Mani520-sudo/nifty-ai-pro/blob/review/cts-results/reviews/RESEARCH-013-r1.md
-
-## Revision 2 targeted correction
-
-Read the revision 1 report: https://github.com/Mani520-sudo/nifty-ai-pro/blob/review/cts-results/reviews/RESEARCH-014-r1.md. The shared trend helper now supports explicit Python bool endpoint_only=False by default. True validates the whole input but emits only the final row of the final contiguous segment, retaining exact historical recurrence state and skipping float conversion of unused historical outputs. Empty input stays typed empty. The wrapper requests endpoint_only=True. No change to indicator formulas or default full-table behavior intended. Verify original four delayed-release reproductions at both native cadences and genuine requested-endpoint overflow controls; test exact equality and one-ns-late boundaries, standalone default and endpoint parity including multiple segments, empty inputs, strict mode type, and invalid earlier inputs. Verify the shared helper diff is limited to endpoint emission, and preserve default full-table error on earlier overflowing rows. Rerun independent suffix oracle and prefix/metadata causality checks. Prioritize these targeted corrections before one final automated regression run, avoiding unnecessary repeat analysis or duplicate runs; do not weaken approval criteria.
+- Research base: `79efba8ba377c9e2bddbc3c980fdb4685c769ba5`
+- Approved trend review: https://github.com/Mani520-sudo/nifty-ai-pro/blob/review/cts-results/reviews/RESEARCH-014-r2.md
 
 ## Scope and procedure
 
-Public source and generated synthetic fixtures only in a disposable detached checkout. Respect access restrictions. No confidential data, credentials, broker calls, acquisition, real data, sealed holdout, fitting, expenditure, live signals, source commits or merges. Apply proposed patch unchanged. No changes to existing P1/P2, shape, baseline, warehouse or risk paths. The reviewed shared trend helper is the sole existing file modified.
+Public source and generated synthetic fixtures only, disposable detached checkout. Respect access restrictions. No credentials, confidential data, broker calls, acquisition, real data, sealed holdout, fitting, expenditure, live signals, source commits or merges. Apply patch unchanged.
 
-1. Verify pinned objects and exact dependency blobs from issue #21. Extract single fenced UTF-8 diff, normalize CRLF to LF, retain final LF, record byte length and SHA-256. Run git apply --check and apply unmodified. Confirm only research_trend_integration.py and tests/test_research_trend_integration.py added, and trend_features.py modified in the narrow endpoint-emission change.
-2. Independently reconstruct longest contiguous visible suffix for each cutoff, then calculate all eight EMA/MACD/RSI/ROC/efficiency indicators using exact arithmetic and documented seed/recurrence rules, not the production helper as oracle. Check per-field warmup, flat/subnormal/extreme values, exact representability, output overflow, dependency IDs and state. Test both native cadences, ordinary and split windows, mixed timestamp resolutions/zones, missing slots, late current or historical releases, equality and one-ns edges, delayed-history replay only at later decisions, no stale fallback.
-3. Verify unchanged prior X/metadata, 26/29-column schema, optional context, canonical shape and trend specs, schema/helper versions, strict explicit periods and integer close representation including empty prefixes, very large periods, repeated labels, input nonmutation, independently named output indexes and no provenance, outcome or identity predictors.
-4. Independently compare valid-input decision prefixes, future appends and perturbations, absent vs unreleased dependencies, delayed recovery, context revisions and P2 outcome isolation. Compare X, decision metadata and new history table. Document whole-batch validation and any causal-contract defect.
-5. Run eight proposed tests plus all 91 reviewed methods once on the final candidate on pinned dependencies if available. Report actual commands, counts, warnings and failures. Add independent randomized and adversarial checks. Benchmark 75/375 opportunities with complete, late and missing bars; explain dense quadratic replay and exact arithmetic cost; no production claims.
+1. Verify pinned objects and exact issue #22 diff: normalize CRLF to LF, retain final LF, record UTF-8 byte length and SHA-256, git apply --check and apply unmodified. Only research_volatility_integration.py and tests/test_research_volatility_integration.py added; volatility_features.py modified solely for endpoint mode.
+2. Independent oracle: reconstruct visible native suffix per original decision cutoff, verify dependency IDs and all ten fields using exact represented arithmetic, independently rounded square roots/bands. Check true range, Wilder ATR, realized volatility, nonoverlapping-window ratio, population Bollinger variance, warmups, zero denominator and mature undefined ratio. Both cadences and registered split windows, complete/missing/delayed paths, equality and one-ns lateness, extreme OHLC, genuine endpoint overflow and historical unused overflow, decimal context independence, strict parameter types and integer multiplier precision.
+3. Compare default standalone API with pinned helper and endpoint output with last row when representable. Empty and multisegment cases, strict bool mode, all-input validation, earlier overflow in same or previous segment, endpoint overflow rejection. No formulas changed. Verify 36/39 candidate columns, prior X/metadata/history parity, explicit parameters, independent index ownership, signed zero, optional context and no provenance or labels in X.
+4. Check valid-prefix, future append and perturbation invariance for all tables, recovery after release, missing/unreleased equivalence and P2 separation. Include independent randomized/adversarial checks and synthetic 75/375 opportunity benchmarks. Document actual complexity and warnings, not production performance.
+5. Conserve premium credits: focus reasoning on new code and dependencies, use deterministic scripts for independent comparisons, do not repeatedly rerun unchanged suites. Run six new plus 99 prior tests once on final candidate, report commands, environment, counts, failures and warnings. Do not weaken approval gates.
 
 ## Publication
 
-Save complete independent report at `reviews/RESEARCH-014-r2.md` on `review/cts-results` using authorized GitHub write access. Commit only Markdown review, preserve previous reports, verify remote file and return link and SHA. If unavailable or restricted, return report in chat.
+Publish complete independent report at `reviews/RESEARCH-015-r1.md` on `review/cts-results` using authorized GitHub write access. Commit only report Markdown, preserve previous reports, verify remote file and return link and SHA. If unavailable or restricted, return report in chat.
 
-Return APPROVE / CHANGES REQUIRED / BLOCKED, exact artifacts, test evidence, independent checks, defects and limitations. Author has not executed revision 2 tests. Approval covers synthetic trend integration only; full Mint acceptance, original warehouse/fee artifacts, source admission, training and profitability remain separate pending or blocked gates.
+Return APPROVE / CHANGES REQUIRED / BLOCKED, exact artifact identities, test/oracle evidence, defects, benchmarks and limitations. Author has not executed proposed tests. Approval covers synthetic integration only. Full Mint acceptance, missing original warehouse/fee artifacts, source admission, real-data training and profitability remain separate pending or blocked gates.
