@@ -1,15 +1,17 @@
-# NIFTY AI PRO — independent Codex review inbox
+# NIFTY AI PRO — review inbox
 
-## Current task: RESEARCH-021 revision 1
+## HOLD — Combined RESEARCH-021–023 candidate, no premium execution yet
 
-Exact proposed patch and review scope: https://github.com/Mani520-sudo/nifty-ai-pro/issues/28
-Pinned research base: `b94f2b5d62c25739dde1917613d0fb9a05c5c7ec`
-Approved evaluation review: https://github.com/Mani520-sudo/nifty-ai-pro/blob/ac5a420501748bcbcdb50b6e8c5920d4b7de11f7/reviews/RESEARCH-020-r6.md
+Owner requested one final independent premium review after ordinary local tests and author fixes. Do not start separate 021/022 reviews or consume premium credits until the owner explicitly releases this hold and provides the final locally tested candidate commit.
 
-Verify exact fenced UTF-8 diff length and SHA-256 (normalize CRLF to LF and retain final LF), dependency blobs, apply unchanged in disposable detached checkout and compile both exact files. Only research_preprocess.py and tests/test_research_preprocess.py added.
+Current unapproved candidate: https://github.com/Mani520-sudo/nifty-ai-pro/tree/93f344667cb5f03ea1556aafdaf626b5fe987883
+Branch: candidate/research-021-023
+Approved parent: `b94f2b5d62c25739dde1917613d0fb9a05c5c7ec` (RESEARCH-020 r6).
+Local test instructions: https://github.com/Mani520-sudo/nifty-ai-pro/blob/93f344667cb5f03ea1556aafdaf626b5fe987883/RESEARCH_021_023_CANDIDATE.md
+Local fixed-scope runner: https://github.com/Mani520-sudo/nifty-ai-pro/blob/93f344667cb5f03ea1556aafdaf626b5fe987883/automation/run_research_candidate.sh
+Local full suite result: pending. Expected 153 test methods (139 prior + 14 new). No claim of pass.
+Author ran standalone numerical encoder/loss and estimator smoke checks on generated arrays with pandas 2.2.3, NumPy 2.3.5 and scikit-learn 1.8.0; those are not pinned full-suite evidence.
 
-Review training-only fit and frozen evaluation transform. Independently check common explicit recipe, raw window scope before feature computation, canonical folds and chronology, duplicate/partial/absent windows, complete scheduled denominator, approved eligibility replay, no unavailable or purged labels in fit, separate targets, no eval labels or evaluation feature values before freezing fit. Verify median/imputation/scale by independent arithmetic incl extreme floats, negative/positive, all missing, no overflow, explicit missing indicators and boolean encoding, sorted train-only categorical vocabulary with distinct unknown/missing, fixed evaluation column order, deterministic outputs, future and evaluation perturbation invariance, both native cadences, inner/outer/split windows, context and Decimal admission, input ownership and documented hash/coverage limits. Test unsupported or inconsistent inputs. Candidate max-abs scaling with floor one is a baseline, not a claim of predictive superiority. Reuse approved formula/calendar evidence; do not spend credits rechecking unchanged implementations. Compile, run six proposed +139 prior tests once on exact candidate; report actual commands, versions, results and defects. Author has not executed the new tests.
+Future combined premium review (only after explicit release and final candidate pin): verify exact final commit and changed file identities against the approved parent, local test evidence, all new boundaries and one final regression on unchanged locked source. Focus on raw synthetic witness scope and preprocessing eligibility, fit/transform isolation, model failure/coverage accounting, deterministic fixed model recipes, separate evaluation outcomes, trial budgets, proper-score and paired-baseline calculations, absence of model promotion and real-data authorization. Reuse unchanged calendar/indicator/evaluation approvals. Record all findings and independently reproduce critical tests. Do not edit candidate code to obtain approval.
 
-Public source and generated synthetic fixtures only. No actual data admission, training, acquisition, broker calls, secrets, confidential data, holdout access, expenditure, source commits or merges. Mint research profile remains restricted; do not bypass. Original artifacts and authentic historical release evidence remain blockers. No authorization to train.
-
-Publish complete Markdown report at `reviews/RESEARCH-021-r1.md` on `review/cts-results` with authorized access, preserve previous reviews and verify remote file. If unavailable return complete review in chat. Verdict APPROVE / CHANGES REQUIRED / BLOCKED for exact synthetic patch.
+Public source and generated synthetic fixtures only. No real data, credentials, confidential or employer data, acquisition, actual market model training, broker calls, holdout access, expenditure, source merges or release of readiness gates. Respect access restrictions. No premium execution authorized while HOLD is active. Historical release, rights, custody, original artifacts, statistical validation, calibration and executable option economics remain outstanding gates.
