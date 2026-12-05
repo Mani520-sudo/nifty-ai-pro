@@ -17,6 +17,10 @@ Independently review the exact replacement volatility implementation, not revisi
 
 Use public source and synthetic inputs only, in a disposable workspace. Respect access restrictions. No unrelated files, credentials, private data, sealed holdout, broker calls, fitting, purchases, trading, service activation or implementation commits. Do not modify the proposed patch.
 
+## Immediate action — publish completed review
+
+If you have already completed the RESEARCH-005 revision 2 review, do not repeat the tests. Save the existing complete review to `reviews/RESEARCH-005-r2.md` on branch `review/cts-results`, using authorized GitHub write access. Verify that the file exists remotely and return the commit SHA and report link. If publication is unavailable or restricted, return the complete review in chat instead. Never invent a verdict or test evidence. If the review has not yet been completed, follow the review procedure below.
+
 ## Review procedure
 
 1. Verify pinned base and dependency blobs; extract the full superseding diff from comment 7440049724, record its SHA-256 and line-ending convention, run git apply --check and apply locally without changes.
