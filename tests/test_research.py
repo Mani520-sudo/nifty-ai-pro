@@ -37,4 +37,37 @@ class ResearchTest(unittest.TestCase):
         d=fixture(); d['session']=d.timestamp.dt.date; f=features(d); d2=d.copy(); d2.loc[20:,'close']*=1.01; g=features(d2)
         cutoff=d.timestamp.iloc[19]; from research import FEATURES
         pd.testing.assert_frame_equal(f.loc[f.timestamp<=cutoff,FEATURES].reset_index(drop=True),g.loc[g.timestamp<=cutoff,FEATURES].reset_index(drop=True))
+    def test_intraday_gap_resets_feature_lookbacks(self):
+        timestamps = pd.date_range('2024-04-09 09:20', '2024-04-09 10:30',
+                                   freq='5min', tz='Asia/Kolkata').delete(3)
+        close = np.arange(len(timestamps), dtype=float) + 100
+        d = pd.DataFrame(dict(timestamp=timestamps, session=timestamps.date,
+                              open=close, high=close+1, low=close-1, close=close))
+        d.attrs['minutes'] = 5
+        original = features(d, horizon=2)
+        self.assertEqual(original.timestamp.iloc[0],
+                         pd.Timestamp('2024-04-09 10:10', tz='Asia/Kolkata'))
+        self.assertEqual(original.timestamp.iloc[-1],
+                         pd.Timestamp('2024-04-09 10:20', tz='Asia/Kolkata'))
+        changed = d.copy()
+        changed.loc[changed.index[:3], ['open','high','low','close']] *= 2
+        from research import FEATURES
+        pd.testing.assert_frame_equal(
+            original[['timestamp', *FEATURES]].reset_index(drop=True),
+            features(changed, horizon=2)[['timestamp', *FEATURES]].reset_index(drop=True))
+
+    def test_opening_features_do_not_label_across_gap(self):
+        timestamps = pd.date_range('2024-04-09 09:20', '2024-04-09 09:50',
+                                   freq='5min', tz='Asia/Kolkata').delete(3)
+        close = np.arange(len(timestamps), dtype=float) + 100
+        d = pd.DataFrame(dict(timestamp=timestamps, session=timestamps.date,
+                              open=close, high=close+1, low=close-1, close=close))
+        d.attrs['minutes'] = 5
+        result = features(d, horizon=2, opening=True)
+        from warehouse_plan import IST
+        expected = pd.DatetimeIndex(['2024-04-09 09:20', '2024-04-09 09:40'],
+                                    tz=IST)
+        self.assertTrue(pd.DatetimeIndex(result.timestamp).equals(expected))
+        np.testing.assert_allclose(result.future_return, [102/100-1, 105/103-1])
+
 if __name__=='__main__': unittest.main()
