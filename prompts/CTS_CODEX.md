@@ -1,15 +1,15 @@
 # NIFTY AI PRO — independent Codex review inbox
 
-## Current task: RESEARCH-020 revision 6
+## Current task: RESEARCH-021 revision 1
 
-Exact proposed patch: https://github.com/Mani520-sudo/nifty-ai-pro/issues/27
-Pinned research base: `80b937cf39dbffd2efe95efcb94ce7427edcfa11`.
-Revision 5 review: https://github.com/Mani520-sudo/nifty-ai-pro/blob/760f4df1188a477e40c6873ad799ec9a1f64d8d2/reviews/RESEARCH-020-r5.md
+Exact proposed patch and review scope: https://github.com/Mani520-sudo/nifty-ai-pro/issues/28
+Pinned research base: `b94f2b5d62c25739dde1917613d0fb9a05c5c7ec`
+Approved evaluation review: https://github.com/Mani520-sudo/nifty-ai-pro/blob/ac5a420501748bcbcdb50b6e8c5920d4b7de11f7/reviews/RESEARCH-020-r6.md
 
-Verify pinned artifacts and exact fenced UTF-8 diff length/SHA-256 (normalize CRLF to LF, retain final LF), apply unchanged in disposable detached checkout and compile both exact Python files before running tests. Only research_evaluation.py and tests/test_research_evaluation.py added.
+Verify exact fenced UTF-8 diff length and SHA-256 (normalize CRLF to LF and retain final LF), dependency blobs, apply unchanged in disposable detached checkout and compile both exact files. Only research_preprocess.py and tests/test_research_preprocess.py added.
 
-Focus on the one revision 5 defect. Reproduce the submicrosecond offset collision, then verify signed exact integer nanosecond offset/DST tokens for Python timedelta and pandas Timedelta, equivalent duration units, negative/submicrosecond offsets, missing and unsupported durations. At both cadences check genuine builds and cross-build rejection for mixed object, nested tuple, MultiIndex and empty fixed-offset temporal index. Verify no unrelated executable changes and retain earlier precision/replay controls; reuse unchanged planner and indicator evidence. Run one final combined 14 proposed +125 prior =139 tests on the exact unmodified candidate. Author passed 25 standalone offset assertions on a different container pandas/NumPy version; exact pinned suite not executed by author. Report actual versions, commands, identities, results and remaining limits. Conserve premium credits.
+Review training-only fit and frozen evaluation transform. Independently check common explicit recipe, raw window scope before feature computation, canonical folds and chronology, duplicate/partial/absent windows, complete scheduled denominator, approved eligibility replay, no unavailable or purged labels in fit, separate targets, no eval labels or evaluation feature values before freezing fit. Verify median/imputation/scale by independent arithmetic incl extreme floats, negative/positive, all missing, no overflow, explicit missing indicators and boolean encoding, sorted train-only categorical vocabulary with distinct unknown/missing, fixed evaluation column order, deterministic outputs, future and evaluation perturbation invariance, both native cadences, inner/outer/split windows, context and Decimal admission, input ownership and documented hash/coverage limits. Test unsupported or inconsistent inputs. Candidate max-abs scaling with floor one is a baseline, not a claim of predictive superiority. Reuse approved formula/calendar evidence; do not spend credits rechecking unchanged implementations. Compile, run six proposed +139 prior tests once on exact candidate; report actual commands, versions, results and defects. Author has not executed the new tests.
 
-Public source and generated synthetic fixtures only. No real data, acquisition, fitting, broker calls, secrets, confidential data, holdout access, expenditure, source commits or merges. Restricted Mint research profile remains unavailable; do not bypass. Authentic historical releases and original artifact evidence remain independent blockers. No authorization to train.
+Public source and generated synthetic fixtures only. No actual data admission, training, acquisition, broker calls, secrets, confidential data, holdout access, expenditure, source commits or merges. Mint research profile remains restricted; do not bypass. Original artifacts and authentic historical release evidence remain blockers. No authorization to train.
 
-Publish complete independent Markdown at `reviews/RESEARCH-020-r6.md` on `review/cts-results` using authorized access; preserve previous reviews and verify remote file. If unavailable return complete review in chat. Verdict APPROVE / CHANGES REQUIRED / BLOCKED for exact synthetic patch.
+Publish complete Markdown report at `reviews/RESEARCH-021-r1.md` on `review/cts-results` with authorized access, preserve previous reviews and verify remote file. If unavailable return complete review in chat. Verdict APPROVE / CHANGES REQUIRED / BLOCKED for exact synthetic patch.
