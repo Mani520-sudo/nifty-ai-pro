@@ -30,7 +30,7 @@ Use only the public repository and synthetic inputs. Do not access or disclose u
 
 ## Required verdict
 
-Return the complete review directly in this chat, ready for the owner to post on **GitHub issue #11**. Do not publish externally. Include:
+Save the complete review as a new Markdown report at `reviews/RESEARCH-004-r2.md` on branch `review/cts-results` in this repository. Use the existing branch, not main or the research branch. Commit only the review report using your available authorized GitHub write access; do not commit the candidate implementation, alter other reports or merge anything. If publication is unavailable or restricted, return the review directly in this chat rather than attempting a workaround. Return the report link and commit SHA if published. Include:
 
 - `APPROVE`, `CHANGES REQUIRED`, or `BLOCKED` for **RESEARCH-004 revision 2** specifically.
 - Verified base SHA, reviewed revision/comment, blob checks and patch applicability.
@@ -38,4 +38,4 @@ Return the complete review directly in this chat, ready for the owner to post on
 - Blocking and nonblocking findings, with minimal reproductions and suggested corrections where relevant.
 - Unexecuted checks, environment limitations and reviewer provenance, including any prior involvement with the code.
 
-Approve only if the exact proposed revision meets its correctness requirements. Do not invent evidence, treat a passing subset as a full regression, or silently edit the patch. The full Mint research acceptance run remains separate. No commits or merges.
+Approve only if the exact proposed revision meets its correctness requirements. Do not invent evidence, treat a passing subset as a full regression, or silently edit the patch. The full Mint research acceptance run remains separate. Only the Markdown review report may be committed to the results branch; no source-code commits or merges.
