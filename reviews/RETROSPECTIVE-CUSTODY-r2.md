@@ -1,0 +1,14 @@
+# Existing Upstox holdings — 2026-12-06
+
+| Decision | Verdict | Scope and reason |
+|---|---|---|
+| RETENTION | **BLOCKED** | Existing Upstox holdings remain under the existing quarantine pending a dated disposition. The original evaluator store and matching registration anchor were unavailable in the review workspace. Independent custody authentication and confirmation of applicable retention terms are outstanding. |
+| PRIVATE_RETROSPECTIVE_USE | **BLOCKED** | The 68 reported ordinary-development monthly batches from 2022–2024 remain candidates only. Independent verification of their original manifest, receipt and checksum chain, applicable use rights, and an explicit disposition permitting use despite incomplete acquisition accounting are outstanding. |
+| AUTHENTIC_ASOF | **BLOCKED** | Original observation versions and release times at historical decision cutoffs remain unverified. |
+| LIFETIME_ACCOUNTING | **UNKNOWN** | Completeness of one registered inventory cannot establish all historical attempts and byte charges. Acquisition remains closed. |
+
+**Evidence checked.** I reviewed the [pinned proposal](https://github.com/Mani520-sudo/nifty-ai-pro/blob/0569246ec04ecbd5d92bcff3c648b2b966129f59/architecture/proposals/ADR-EXISTING-UPSTOX-HOLDINGS-2026-12-06.md), its custody status and the availability of the documented local controls. I could not witness or independently reproduce the original checks under matching evaluator custody. The inventory and checksums are operator-reported. The supervisor’s summary of general Upstox policy supports private retention and research. Applicability to these holdings at acquisition and today, including material restrictions after downgrade or termination and outstanding holds, remains unverified. This is an internal evidence hold. The prior 38-test synthetic result was reused without a rerun.
+
+**Shortest next action.** In the personal evaluator environment, the authorized custodian should let an independent reviewer witness a read-only comparison of the original plan and engine, original reference manifests and children, lock, registration, journal and anchor, followed by the scoped receipt and checksum checks. The account holder should make existing terms and entitlement evidence available privately to that reviewer. Preserve the earlier approval and its independence defect. Record separate dated decisions and obtain owner approval of the exact scope before changing the hold.
+
+Any later release requires Upstox-only lineage, source-internal quality rules, complete denominators and a scoped reader that excludes mixed-probe, validation and sealed data before access. Direct NSE observations and quality decisions derived from uncleared NSE inputs remain excluded. No real-data use or fitting was authorized. No market data was acquired or parsed during this review.
