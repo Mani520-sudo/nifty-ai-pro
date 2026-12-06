@@ -109,7 +109,10 @@ def features(d, horizon=2, opening=False):
     selected = ["range","body","minute"] if opening else FEATURES
     if horizon*minutes not in [1,5,10,15,30]: raise ValueError('Unsupported horizon')
     out=[]
-    for _,g in d.groupby('session',sort=False):
+    # Reset bar-count lookbacks at every discontinuity as well as session boundary.
+    # Partial legacy frames and registered intraday breaks must not compress time.
+    segment = d.timestamp.diff().ne(pd.Timedelta(minutes=minutes)).cumsum()
+    for _,g in d.groupby(['session', segment],sort=False):
         g=g.copy()
         g['timestamp'] = g.timestamp.dt.tz_convert(IST)
         c=g.close; r=c.pct_change()
