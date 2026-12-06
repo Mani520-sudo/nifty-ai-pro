@@ -1,0 +1,6 @@
+# Synthetic retrospective contract — first increment
+
+Status: candidate only. Nine standalone generated-fixture unit tests ran in the assistant's local execution environment, not Mint, not the locked full suite, and not independent approval. No real data accessed. The contract is a clock-only in-memory boundary. It enforces a fixed monthly ordinary-development date scope, synthetic class and fixture namespace, native cadence, digest equality, canonical UTC timestamps, strict ordering and hypothetical delays. It cannot establish actual historical availability, data rights, receipt origin or trusted manifest signatures. Caller-supplied digests are only fixture expectations. It has no filesystem reader, no prices, no model API, no authenticated admission. Regular clock grid is not session calendar verification; holiday and special-session handling, full scheduled denominators, actual receipt/snapshot custody, exact price lineage and real-data adapter remain unimplemented. Explicitly no fitting, no acquisition, no validation or sealed access. Retention/use approval and lifetime accounting remain unresolved. No changes to approved research branch.
+
+Local tested source SHA-256: 193ec0a068025c2c4a767615cb1a951dad3bcd3a43793b8a380cbff25011c6b6
+Local tested tests SHA-256: 042b0cc9db6008f02ae6996132a06fcd3c6820c78ef680ddc6b24d627923b1fa
