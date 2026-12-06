@@ -238,19 +238,9 @@ def _run_projection(app,refs,*,expected,pins,charged,reference_children,code):
     finally: os.umask(old)
 
 
-def _fixed_candidate(code):
-    """Private fixed-root production wiring; gated outside this module.
-
-    No invocation of this function against real files is authorized. The
-    reviewed bootstrap must enforce local acceptance and owner rights first.
-    """
-    from retrospective_production_inspection import APP,FINGERPRINT,PINS,CHARGED_BYTES
-    if os.getuid()!=997 or os.geteuid()!=997:
-        raise PermissionError('fixed evaluator required')
-    return _run_projection(APP,Path('/var/lib/nifty-evaluator/retrospective-references'),
-        expected=FINGERPRINT,pins=PINS,charged=CHARGED_BYTES,
-        reference_children=15,code=code)
-
+# Fixed-root dispatch is owned by the external trusted release bootstrap.
+# This shared core accepts bytes only from its cooperating fixture or verified
+# bootstrap caller. Its child hashes are integrity rechecks, not release trust.
 
 if __name__=='__main__':
     try:

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import retrospective_mount_core as m
 from retrospective_projection import PinnedFiles
-from retrospective_release_preflight import launch_original
+from retrospective_release_preflight import launch_original, FILES
 
 
 class MountCoreTests(unittest.TestCase):
@@ -35,6 +35,10 @@ class MountCoreTests(unittest.TestCase):
                     with self.assertRaises(ValueError): m._verify_tree(root/'projected',manifest)
                 finally: os.close(af); os.close(rf)
         finally: os.umask(old)
+
+    def test_verified_inventory_matches_core(self):
+        self.assertEqual(FILES,m.CODE)
+        self.assertFalse(hasattr(m,'_fixed_candidate'))
 
     def test_exact_code_set(self):
         data={n:b'# fixture' for n in m.CODE}
