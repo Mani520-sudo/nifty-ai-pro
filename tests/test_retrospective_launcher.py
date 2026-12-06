@@ -1,0 +1,79 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from hashlib import sha256
+from retrospective_launcher import (READER_FILES,FIXED_COUNTS,FALSE_FIELDS,COUNT_FIELDS,
+    verify_bundle,validate_report,_bounded_fixture_command,launch_original)
+
+
+def report():
+    d=dict(FIXED_COUNTS,**{k:0 for k in COUNT_FIELDS},**{k:False for k in FALSE_FIELDS})
+    d.update(reference_children=20,scheduled_sessions=703,complete_consistent_sessions=703,
+             scheduled_1m=262140,scheduled_5m=52428,observed_1m=262140,observed_5m=52428,
+             compared_5m=52428,evidence_class='LOCAL_CHECKS_NOT_INDEPENDENT')
+    return d
+
+
+def enc(x): return json.dumps(x).encode('ascii')
+
+
+class LauncherTests(unittest.TestCase):
+    def test_disabled_before_io(self):
+        with patch('retrospective_launcher.subprocess.Popen',side_effect=AssertionError('launched')):
+            with self.assertRaises(PermissionError): launch_original()
+    def test_valid_report(self): self.assertEqual(validate_report(enc(report())),report())
+    def test_extra_fields_and_duplicate_keys(self):
+        d=report(); d['prices']=[100]
+        with self.assertRaisesRegex(ValueError,'schema'): validate_report(enc(d))
+        with self.assertRaisesRegex(ValueError,'duplicate'): validate_report(enc(report())[:-1]+b',"verified_receipts":68}')
+    def test_boolean_and_false_claim(self):
+        for k,v in [('reference_children',True),('real_training_authorized',True),('historical_release_authenticated',0)]:
+            d=report(); d[k]=v
+            with self.assertRaises(ValueError): validate_report(enc(d))
+    def test_denominator_and_reconciliation(self):
+        for k,v in [('full_scheduled_sessions',744),('missing_1m',1),('complete_consistent_sessions',702),('different_5m',1),('compared_5m',52429)]:
+            d=report(); d[k]=v
+            with self.assertRaises(ValueError): validate_report(enc(d))
+    def test_actual_process_success(self):
+        self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
+    def test_actual_output_overflow(self):
+        with self.assertRaisesRegex(ValueError,'output budget'):
+            _bounded_fixture_command([sys.executable,'-I','-S','-c','print("x"*1000000)'],cap=100)
+    def test_actual_timeout(self):
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,'wall budget'):
+            _bounded_fixture_command([sys.executable,'-I','-S','-c','import time; time.sleep(10)'],seconds=.2)
+        self.assertLess(time.monotonic()-start,3)
+    def test_eof_then_hang(self):
+        with self.assertRaisesRegex(ValueError,'wall budget'):
+            _bounded_fixture_command([sys.executable,'-I','-S','-c','import os,time; os.close(1); time.sleep(10)'],seconds=.2)
+    def test_nonzero_exit(self):
+        with self.assertRaisesRegex(ValueError,'process failed'):
+            _bounded_fixture_command([sys.executable,'-I','-S','-c','raise SystemExit(7)'])
+    @unittest.skipUnless(os.geteuid()==0,'root-owned trusted fixture ancestors needed')
+    def test_bundle_pins_and_files(self):
+        with tempfile.TemporaryDirectory(dir='/root') as t:
+            root=Path(t); pins={}
+            for n in READER_FILES:
+                raw=b'# generated fixture\n'; (root/n).write_bytes(raw); pins[n]=sha256(raw).hexdigest()
+            verify_bundle(root,pins)
+            p=root/next(iter(READER_FILES)); p.write_bytes(b'changed')
+            with self.assertRaisesRegex(ValueError,'mismatch'): verify_bundle(root,pins)
+            p.write_bytes(raw); p.chmod(0o666)
+            with self.assertRaisesRegex(ValueError,'untrusted'): verify_bundle(root,pins)
+            p.chmod(0o644); p.unlink(); p.symlink_to('/etc/passwd')
+            with self.assertRaises(OSError): verify_bundle(root,pins)
+            p.unlink(); p.write_bytes(raw); (root/'extra.py').write_text('')
+            with self.assertRaisesRegex(ValueError,'entries'): verify_bundle(root,pins)
+    def test_untrusted_ancestor_and_pinset(self):
+        with tempfile.TemporaryDirectory() as t:
+            pins={n:'0'*64 for n in READER_FILES}
+            with self.assertRaisesRegex(ValueError,'ancestor'): verify_bundle(Path(t),pins)
+            with self.assertRaisesRegex(ValueError,'pins'): verify_bundle(Path(t),{})
+
+if __name__=='__main__': unittest.main()
