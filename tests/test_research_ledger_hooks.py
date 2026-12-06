@@ -21,7 +21,7 @@ class HookTests(unittest.TestCase):
     def trial(self, status='completed', model_status='ok'):
         model=NS(model_id='frequency')
         score=NS(model_id='frequency',status=model_status,scheduled=10,supplied=8,ready_labels=6,
-                 predictions=7,scored=5,brier=.2,log_loss=.6,paired_frequency_brier=.25,paired_frequency_log_loss=.7)
+                 predictions=7,scored=5,brier=.2,log_loss=.6,paired_frequency_brier=.2,paired_frequency_log_loss=.6)
         pred=NS(model=model,status=model_status,digest='e'*64)
         return NS(outer_index=0,inner_index=0,attempts=(NS(model_id='frequency',attempted=True),),
                   status=status,failure_stage='outcomes',outcomes_complete=status=='completed',

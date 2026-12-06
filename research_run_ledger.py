@@ -15,6 +15,10 @@ from pathlib import Path
 
 VERSION = 'synthetic-dispatch-ledger-v1'
 MODELS = ('frequency', 'logistic', 'hist_gradient')
+# Matches research_experiment._losses; allow one rounding ULP for fsum/n.
+LOSS_EPSILON = 1e-15
+MAX_LOG_LOSS = math.nextafter(max(-math.log(LOSS_EPSILON),
+    -math.log1p(-(1.-LOSS_EPSILON))), math.inf)
 HEX = re.compile(r'[0-9a-f]{64}')
 FAILURES = ('preprocessing', 'prediction', 'outcomes', 'scoring', 'interrupted',
             'insufficient_classes', 'fit_or_prediction_failed')
@@ -61,7 +65,7 @@ def _manifest(m):
     return _json(m), [(o, i, model) for o, i in keys for model in models]
 
 
-def _result(result):
+def _result(result, model):
     if type(result) is not dict or set(result) != {'scheduled', 'supplied', 'ready',
             'predictions', 'scored', 'brier', 'log_loss', 'paired_frequency_brier',
             'paired_frequency_log_loss', 'prediction_sha256', 'outcome_sha256'}:
@@ -75,8 +79,11 @@ def _result(result):
         if n == 0:
             if v is not None:
                 raise ValueError('unscored losses must be null')
-        elif type(v) not in (int,float) or not 0 <= v <= (1 if 'brier' in key else 35) or not math.isfinite(v):
+        elif type(v) not in (int,float) or not 0 <= v <= (1 if 'brier' in key else MAX_LOG_LOSS) or not math.isfinite(v):
             raise ValueError('invalid loss')
+    if model == 'frequency' and (result['brier'] != result['paired_frequency_brier']
+            or result['log_loss'] != result['paired_frequency_log_loss']):
+        raise ValueError('contradictory frequency baseline losses')
     for key in ('prediction_sha256', 'outcome_sha256'):
         if type(result[key]) is not str or not HEX.fullmatch(result[key]):
             raise ValueError('invalid result digest')
@@ -86,6 +93,8 @@ def _result(result):
 @contextmanager
 def _db(path):
     # mode=rw prevents silently creating an empty replacement ledger.
+    if not os.path.lexists(path):
+        raise FileNotFoundError('ledger not published')
     conn = sqlite3.connect(Path(path).absolute().as_uri()+'?mode=rw', uri=True,
                            timeout=5, isolation_level=None)
     try:
@@ -103,15 +112,35 @@ def _db(path):
 
 
 def create(path, manifest):
-    """Create once. If initialization fails, leave the file for investigation."""
+    """Publish only a committed database; preserve failed staging files.
+
+    The sibling .initializing path is reserved for this ledger. Trusted local
+    directory and cooperating callers required. A reader before publication
+    gets FileNotFoundError; it never opens the incomplete staging database.
+    No power-loss or malicious-directory guarantee.
+    """
     canonical, slots = _manifest(manifest)
-    fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    path = Path(path)
+    if path.name.endswith('.initializing'):
+        raise ValueError('reserved staging suffix')
+    if os.path.lexists(path):
+        raise FileExistsError(path)
+    staging = path.with_name(path.name + '.initializing')
+    fd = os.open(staging, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     os.close(fd)
-    with _db(path) as db:
+    # Recheck after claiming staging, in case another creator just published.
+    if os.path.lexists(path):
+        staging.unlink()
+        raise FileExistsError(path)
+    with _db(staging) as db:
         db.execute('CREATE TABLE manifest (id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL, digest TEXT NOT NULL)')
         db.execute('CREATE TABLE dispatch (outer_i INTEGER, inner_i INTEGER, model TEXT, state TEXT NOT NULL, result TEXT, PRIMARY KEY(outer_i,inner_i,model)) WITHOUT ROWID')
         db.execute('INSERT INTO manifest VALUES(1,?,?)', (canonical, _digest(manifest)))
         db.executemany("INSERT INTO dispatch VALUES(?,?,?,'planned',NULL)", slots)
+    # Atomic no-replace publication on the same local filesystem. SQLite
+    # has committed and closed the staging DB before the target is visible.
+    os.link(staging, path)
+    staging.unlink()
     return _digest(manifest)
 
 
@@ -122,15 +151,21 @@ def _check(db, manifest):
     rows = db.execute('SELECT outer_i,inner_i,model,state,result FROM dispatch LIMIT 97').fetchall()
     if len(rows) != len(slots) or {row[:3] for row in rows} != set(slots):
         raise ValueError('dispatch scope mismatch')
-    for _,_,_,state,body in rows:
+    for _,_,model,state,body in rows:
         if state in ('planned','reserved') and body is None:
             continue
-        if state == 'completed' and type(body) is str and _result(json.loads(body)) == body:
+        if state == 'completed' and type(body) is str and _result(json.loads(body), model) == body:
             continue
         if state == 'failed' and body in FAILURES:
             continue
         raise ValueError('invalid dispatch state')
     return rows
+
+
+def _published(path):
+    if Path(path).name.endswith('.initializing'):
+        raise ValueError('reserved staging suffix')
+    return path
 
 
 def _key(outer, inner, model):
@@ -143,7 +178,7 @@ def _key(outer, inner, model):
 def reserve(path, manifest, outer, inner, model):
     """Commit reservation before dispatch. No second reservation after crash."""
     key = _key(outer,inner,model)
-    with _db(path) as db:
+    with _db(_published(path)) as db:
         _check(db,manifest)
         changed = db.execute("UPDATE dispatch SET state='reserved' WHERE outer_i=? AND inner_i=? AND model=? AND state='planned'", key).rowcount
         if changed != 1:
@@ -154,12 +189,12 @@ def finish(path, manifest, outer, inner, model, *, result=None, failure=None):
     """One terminal summary per reservation; no raw rows or exception text."""
     key = _key(outer,inner,model)
     if result is not None and failure is None:
-        state, body = 'completed', _result(result)
+        state, body = 'completed', _result(result, model)
     elif result is None and type(failure) is str and failure in FAILURES:
         state, body = 'failed', failure
     else:
         raise ValueError('one valid terminal result required')
-    with _db(path) as db:
+    with _db(_published(path)) as db:
         _check(db,manifest)
         changed = db.execute("UPDATE dispatch SET state=?,result=? WHERE outer_i=? AND inner_i=? AND model=? AND state='reserved'", (state,body,*key)).rowcount
         if changed != 1:
@@ -168,7 +203,7 @@ def finish(path, manifest, outer, inner, model, *, result=None, failure=None):
 
 def inspect(path, manifest):
     """Consistent read of ledger states, no recovery or training authorization."""
-    with _db(path) as db:
+    with _db(_published(path)) as db:
         rows = _check(db,manifest)
         counts = {s:sum(row[3]==s for row in rows) for s in ('planned','reserved','completed','failed')}
         return {'manifest_sha256':_digest(manifest), 'counts':counts,

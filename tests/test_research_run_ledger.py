@@ -1,9 +1,14 @@
 import copy
 import multiprocessing as mp
 import os
+import math
+import sqlite3
+import threading
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
+from contextlib import closing
 
 import research_run_ledger as ledger
 
@@ -16,7 +21,7 @@ def manifest():
 
 def result():
     return dict(scheduled=10,supplied=8,ready=6,predictions=7,scored=5,brier=.2,
-                log_loss=.6,paired_frequency_brier=.25,paired_frequency_log_loss=.7,
+                log_loss=.6,paired_frequency_brier=.2,paired_frequency_log_loss=.6,
                 prediction_sha256='e'*64,outcome_sha256='f'*64)
 
 
@@ -109,6 +114,56 @@ class LedgerTests(unittest.TestCase):
             with self.assertRaises(ValueError): ledger.reserve(self.path,self.m,0,0,'frequency')
         finally:
             if p.is_alive(): p.kill(); p.join()
+
+    def test_atomic_publication(self):
+        path=self.path.with_name('new.db')
+        entered=threading.Event(); release=threading.Event(); errors=[]
+        link=os.link
+        def blocked_link(src,dst):
+            entered.set()
+            if not release.wait(5): raise RuntimeError('test timed out')
+            return link(src,dst)
+        def create():
+            try: ledger.create(path,self.m)
+            except BaseException as exc: errors.append(exc)
+        with patch('research_run_ledger.os.link',side_effect=blocked_link):
+            t=threading.Thread(target=create); t.start()
+            try:
+                self.assertTrue(entered.wait(5))
+                with self.assertRaises(FileNotFoundError): ledger.inspect(path,self.m)
+                with self.assertRaises(FileExistsError): ledger.create(path,self.m)
+            finally:
+                release.set(); t.join(5)
+        self.assertFalse(t.is_alive()); self.assertEqual(errors,[])
+        self.assertEqual(ledger.inspect(path,self.m)['spent'],0)
+        self.assertFalse(path.with_name(path.name+'.initializing').exists())
+
+    def test_failed_publication_preserves_staging(self):
+        path=self.path.with_name('failed.db')
+        with patch('research_run_ledger.os.link',side_effect=OSError('failure')):
+            with self.assertRaises(OSError): ledger.create(path,self.m)
+        staging=path.with_name(path.name+'.initializing')
+        self.assertTrue(staging.exists()); self.assertFalse(path.exists())
+        with self.assertRaises(FileExistsError): ledger.create(path,self.m)
+        with self.assertRaises(ValueError): ledger.inspect(staging,self.m)
+
+    def test_frequency_consistency_on_write_and_read(self):
+        ledger.reserve(self.path,self.m,0,0,'frequency')
+        for key in ('paired_frequency_brier','paired_frequency_log_loss'):
+            r=result(); r[key]=.9
+            with self.assertRaisesRegex(ValueError,'contradictory'): ledger.finish(self.path,self.m,0,0,'frequency',result=r)
+        ledger.finish(self.path,self.m,0,0,'frequency',result=result())
+        r=result(); r['paired_frequency_brier']=.3
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE dispatch SET result=? WHERE model='frequency' AND inner_i=0",(ledger._json(r),))
+        with self.assertRaisesRegex(ValueError,'contradictory'): ledger.inspect(self.path,self.m)
+
+    def test_log_loss_bounds(self):
+        r=result(); r['log_loss']=r['paired_frequency_log_loss']=ledger.MAX_LOG_LOSS
+        ledger._result(r,'frequency')
+        for key in ('log_loss','paired_frequency_log_loss'):
+            q=r.copy(); q[key]=math.nextafter(ledger.MAX_LOG_LOSS, math.inf)
+            with self.assertRaisesRegex(ValueError,'invalid loss'): ledger._result(q,'logistic')
 
     def test_no_missing_file_creation(self):
         missing=self.path.with_name('missing.db')
