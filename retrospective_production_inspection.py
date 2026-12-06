@@ -1,16 +1,18 @@
 """Review candidate: fixed original warehouse binding, disabled before acceptance."""
-from contextlib import contextmanager, closing, ExitStack
+from contextlib import contextmanager, ExitStack
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import fcntl
 import os
 import re
-import sqlite3
+from fractions import Fraction
 import stat
 
 from retrospective_storage import _read, _quiet, _file, _identity, digest, MAX_DB, MAX_REG, MAX_RAW
-from retrospective_full_inspection import ENGINE, MANIFESTS, REPORTS, MONTHS, _routes, _indexed, _parts
+from retrospective_full_inspection import ENGINE, MANIFESTS, REPORTS, MONTHS, _routes, _parts
 from retrospective_inspection import _decode, _hex, _scope, _receipt, _inspect_month
+
+from retrospective_journal import read_journal
 
 APP = Path('/var/lib/nifty-evaluator/warehouse-app')
 FINGERPRINT = '3342b5d4fed3e08187ec867e5587ca6a3d80f53b278554a8c451ae7bebe5b8da'
@@ -25,15 +27,6 @@ PINS = {
 # Only a separately reviewed, explicit activation change can set this pin.
 # No environment variable, CLI flag or synthetic marker overrides this gate.
 RELEASE_REVIEW_SHA256 = None
-SCHEMA_SQL = {
-    'registration': 'CREATE TABLE registration (fingerprint TEXT PRIMARY KEY, ledger_id TEXT NOT NULL, evaluator_uid INTEGER NOT NULL)',
-    'attempts': '''CREATE TABLE attempts (id INTEGER PRIMARY KEY, job TEXT NOT NULL, source TEXT NOT NULL, sent REAL NOT NULL, bytes INTEGER NOT NULL, state TEXT NOT NULL, status INTEGER, retry_at REAL NOT NULL DEFAULT 0, finished REAL, approval_sha256 TEXT)''',
-    'receipt_index': 'CREATE TABLE receipt_index (job TEXT PRIMARY KEY, digest TEXT NOT NULL)',
-    'reviews': 'CREATE TABLE reviews (attempt_id INTEGER PRIMARY KEY REFERENCES attempts(id), approval_sha256 TEXT NOT NULL, reviewer TEXT NOT NULL, reviewed_utc TEXT NOT NULL)',
-    'attempts_by_job': 'CREATE INDEX attempts_by_job ON attempts(job,id)',
-}
-
-
 @contextmanager
 def _root(path, *, private=False):
     path = Path(path)
@@ -92,20 +85,34 @@ def _original_refs(fd, pins):
     return count
 
 
-def _schema_and_times(raw):
-    # Exact original DDL, ignoring whitespace/case only, no extra objects.
-    def normalize(s): return re.sub(r'\s+', '', s).lower()
-    with closing(sqlite3.connect(':memory:')) as db:
-        db.deserialize(raw)
-        db.execute('PRAGMA trusted_schema=OFF'); db.execute('PRAGMA query_only=ON')
-        rows = db.execute('SELECT type,name,tbl_name,sql FROM sqlite_master').fetchall()
-        expected = {('index' if n == 'attempts_by_job' else 'table', n,
-                     'attempts' if n == 'attempts_by_job' else n, normalize(s)) for n,s in SCHEMA_SQL.items()}
-        expected |= {('index', 'sqlite_autoindex_'+n+'_1', n, None) for n in ('registration','receipt_index')}
-        actual = {(t,n,table,normalize(s) if s is not None else None) for t,n,table,s in rows}
-        if actual != expected or len(rows) != len(expected):
-            raise ValueError('original journal DDL mismatch')
-        return {key:(sent,finished) for key,sent,finished in db.execute('SELECT job,sent,finished FROM attempts')}
+def _journal(raw, expected, anchor, all_jobs):
+    registration, attempts, rows = read_journal(raw)
+    if registration != [[expected, anchor, os.geteuid()]]:
+        raise ValueError('anchor mismatch')
+    charges = {}; times = {}
+    for k,src,size,state,status,finish,sent,approval,retry in attempts:
+        if (k not in all_jobs or k in charges or src!='upstox' or type(size) is not int
+                or not 0<=size<=MAX_RAW or state!='stored' or status!=200
+                or type(finish) not in (int,float) or type(sent) not in (int,float)
+                or not 0<sent<=finish<float('inf') or not _hex(approval) or retry!=0):
+            raise ValueError('unexpected attempt history')
+        charges[k]=size; times[k]=(sent,finish)
+    index=dict(rows)
+    if set(charges)!=set(all_jobs) or set(index)!=set(all_jobs) or len(rows)!=120 or not all(_hex(v) for v in index.values()):
+        raise ValueError('inventory mismatch')
+    return index,charges,times
+
+
+def _in_attempt(stamp, sent, finished):
+    # The original writer uses datetime.now(timezone.utc).isoformat().
+    if type(stamp) is not str or not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\+00:00',stamp):
+        return False
+    dt=datetime.fromisoformat(stamp)
+    if dt.isoformat()!=stamp:
+        return False
+    delta=dt-datetime(1970,1,1,tzinfo=timezone.utc)
+    exact=Fraction((delta.days*86400+delta.seconds)*1000000+delta.microseconds,1000000)
+    return Fraction(sent)<=exact<=Fraction(finished)
 
 
 def _bound(app, refs, *, expected, pins, charged):
@@ -134,8 +141,7 @@ def _bound(app, refs, *, expected, pins, charged):
         anchor = _read(dfd, ('.warehouse-v1.registration-id',), 128).decode('ascii')
         if not re.fullmatch('[0-9a-f]{32}', anchor): raise ValueError('original anchor invalid')
         db = _read(fd, ('sealed','requests.sqlite'), MAX_DB)
-        times = _schema_and_times(db)
-        index, charges = _indexed(db, expected, anchor, all_jobs)
+        index, charges, times = _journal(db, expected, anchor, all_jobs)
         if type(charged) is not int or sum(charges.values()) != charged or not 0 < charged <= 192*1024*1024:
             raise ValueError('original charge total mismatch')
         # All allowed receipts and raw hashes preflight before ANY price parsing.
@@ -145,7 +151,7 @@ def _bound(app, refs, *, expected, pins, charged):
             body = _read(fd, parts, 65536)
             r, received = _receipt(body, index[key], expected, key, url)
             sent, finished = times[key]
-            if r['size'] != charges[key] or not sent <= received.timestamp() <= finished:
+            if r['size'] != charges[key] or not _in_attempt(r['received_utc'], sent, finished):
                 raise ValueError('receipt charge/time mismatch')
             raw_parts = ('sealed','raw','development','upstox',r['sha256'])
             raw = _read(fd, raw_parts, MAX_RAW)

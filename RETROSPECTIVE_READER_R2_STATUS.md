@@ -1,0 +1,14 @@
+# Reader R2 candidate — targeted R1 corrections
+
+R1 independent decision at https://github.com/Mani520-sudo/nifty-ai-pro/blob/1699afed4830d9ab4569036e9b66bfc0036ef317/reviews/RETROSPECTIVE-READER-r1.md (blob e2d1fcb6f98caf29820bfb15c01668ecdf7a2b9a): amended governance design ACCEPT (conditional), production reader CHANGES_REQUIRED, 38/38 fixture methods passed. Original custody R1/R2 remain blocked; no operational release.
+
+Actual container regression: CPython 3.13.5, 46/46 in 2.764 s, previous 38 plus 8 new methods. Exact original four reader and four test blobs were checked before editing. Tested changed blobs:
+- retrospective_production_inspection.py f71efbc04f3568f741294b3a73381bd582fc51ef
+- retrospective_journal.py 6936788889109fa5381d7fa791ee44f9f510e235
+- tests/test_retrospective_reader_r2.py c6aba53029c7defebf65c428ec256f093b442e03
+
+1. Writer-canonical UTC timestamp (whole seconds or six fractional digits) required; exact Fraction microseconds relative to epoch compared to exact represented SQLite REAL endpoints. Equality and adjacent values on both sides tested; rounding counterexample rejected before parser.
+2. DDL token comparison preserves boundaries and case, plus compare table_xinfo, foreign_key_list, index_list and index_xinfo against a generated trusted reference schema. Malformed INTEGER declaration rejected. Unexpected schema/rows fail closed.
+3. Production uses one bounded in-memory SQLite snapshot in a separate isolated Python process, not the older synthetic-only _indexed routine. 16 MiB input; bounded fetchmany and LIMIT; SQLite limits, 2s progress deadline/2m VM steps, 256 MiB address-space limit, 3s soft/4s hard CPU limit, 8s parent timeout, 256 KiB worker output limit. No core files or regular file writes in worker resource policy. Generated fixtures exercise excess attempts and actual VM interruption; timeout exception path mocked, not actual wall-clock hang. Initial run failed due to optional Python startup packages consuming address space; -S added and all tests passed. No claim of protection from arbitrary compromised Python/SQLite binaries; worker uses trusted code/interpreter, process isolation is resource containment not a security sandbox. Whole-reader process limits, trusted launcher, dependency and exact review/release pinning remain separate activation requirements. Do not run private helpers against real data.
+
+No changes to amended governance proposal, frozen main, source permissions, release gate (still None), local original files or prior review evidence. No market data acquired/read; no training or spending. Independent targeted reader acceptance still pending. Owner exact adoption and dated local rights attestation remain pending; local integrity NOT RUN; independent custody UNVERIFIED; authentic as-of BLOCKED; lifetime accounting UNKNOWN.
