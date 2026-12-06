@@ -1,0 +1,341 @@
+{
+  "version": "retrospective-direction-study-draft-v1",
+  "status": "DESIGN_ONLY_NOT_FROZEN_NOT_AUTHORIZED",
+  "source_commit": "db8c438a120d1cc957e8f014949542226942bb6e",
+  "calendar_blobs": {
+    "warehouse_plan": "3b8647e36ac4bf0eae234dc7906e92a0272a9eb1",
+    "pilot_sessions": "e78cbfa2cb5aab34b0ae641ec7eca3d54e3d30cb"
+  },
+  "scope": {
+    "instrument": "NSE_INDEX|Nifty 50",
+    "source": "upstox",
+    "development_start": "2022-01-01",
+    "development_end": "2024-12-31",
+    "excluded_whole_months": [
+      "2022-01",
+      "2024-04"
+    ],
+    "full_scheduled_sessions_including_probe_months": 743,
+    "retained_scheduled_sessions": 703,
+    "eligible_batches": 68,
+    "observed_coverage": null,
+    "historical_release_authenticated": false,
+    "real_training_authorized": false
+  },
+  "primary_candidate": {
+    "native_minutes": 1,
+    "horizon_minutes": 5,
+    "hypothetical_delay_seconds": 0,
+    "decision_open": "09:15",
+    "decision_end": "10:30",
+    "outcome_deadline": "10:30",
+    "timezone": "Asia/Kolkata",
+    "target": "1 if endpoint index close > origin index close, otherwise 0",
+    "models": [
+      "frequency",
+      "logistic",
+      "hist_gradient"
+    ],
+    "seed": 20261206,
+    "planned_baseline_dispatches": 36,
+    "model_search": "none for first study",
+    "external_context": "none until admitted",
+    "feature_recipe_digest": null,
+    "price_representation": null
+  },
+  "outer": [
+    {
+      "train": {
+        "start": "2022-02-01",
+        "end": "2023-06-30",
+        "scheduled_sessions": 350,
+        "morning_sessions": 349,
+        "scheduled_1m_decisions": 26175,
+        "max_5m_label_endpoints_by_deadline": 24430
+      },
+      "test": {
+        "start": "2023-07-04",
+        "end": "2023-09-29",
+        "scheduled_sessions": 62,
+        "morning_sessions": 62,
+        "scheduled_1m_decisions": 4650,
+        "max_5m_label_endpoints_by_deadline": 4340
+      },
+      "embargo_sessions": [
+        "2023-07-03"
+      ],
+      "inner": [
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-04-29",
+            "scheduled_sessions": 60,
+            "morning_sessions": 60,
+            "scheduled_1m_decisions": 4500,
+            "max_5m_label_endpoints_by_deadline": 4200
+          },
+          "test": {
+            "start": "2022-05-05",
+            "end": "2022-07-28",
+            "scheduled_sessions": 61,
+            "morning_sessions": 61,
+            "scheduled_1m_decisions": 4575,
+            "max_5m_label_endpoints_by_deadline": 4270
+          },
+          "embargo_sessions": [
+            "2022-05-02",
+            "2022-05-04"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-07-29",
+            "scheduled_sessions": 124,
+            "morning_sessions": 124,
+            "scheduled_1m_decisions": 9300,
+            "max_5m_label_endpoints_by_deadline": 8680
+          },
+          "test": {
+            "start": "2022-08-02",
+            "end": "2022-10-28",
+            "scheduled_sessions": 59,
+            "morning_sessions": 58,
+            "scheduled_1m_decisions": 4350,
+            "max_5m_label_endpoints_by_deadline": 4060
+          },
+          "embargo_sessions": [
+            "2022-08-01"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-10-31",
+            "scheduled_sessions": 185,
+            "morning_sessions": 184,
+            "scheduled_1m_decisions": 13800,
+            "max_5m_label_endpoints_by_deadline": 12880
+          },
+          "test": {
+            "start": "2022-11-02",
+            "end": "2022-12-30",
+            "scheduled_sessions": 42,
+            "morning_sessions": 42,
+            "scheduled_1m_decisions": 3150,
+            "max_5m_label_endpoints_by_deadline": 2940
+          },
+          "embargo_sessions": [
+            "2022-11-01"
+          ]
+        }
+      ]
+    },
+    {
+      "train": {
+        "start": "2022-02-01",
+        "end": "2023-09-29",
+        "scheduled_sessions": 413,
+        "morning_sessions": 412,
+        "scheduled_1m_decisions": 30900,
+        "max_5m_label_endpoints_by_deadline": 28840
+      },
+      "test": {
+        "start": "2023-10-04",
+        "end": "2023-12-29",
+        "scheduled_sessions": 60,
+        "morning_sessions": 59,
+        "scheduled_1m_decisions": 4425,
+        "max_5m_label_endpoints_by_deadline": 4130
+      },
+      "embargo_sessions": [
+        "2023-10-03"
+      ],
+      "inner": [
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-07-29",
+            "scheduled_sessions": 124,
+            "morning_sessions": 124,
+            "scheduled_1m_decisions": 9300,
+            "max_5m_label_endpoints_by_deadline": 8680
+          },
+          "test": {
+            "start": "2022-08-02",
+            "end": "2022-10-28",
+            "scheduled_sessions": 59,
+            "morning_sessions": 58,
+            "scheduled_1m_decisions": 4350,
+            "max_5m_label_endpoints_by_deadline": 4060
+          },
+          "embargo_sessions": [
+            "2022-08-01"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-10-31",
+            "scheduled_sessions": 185,
+            "morning_sessions": 184,
+            "scheduled_1m_decisions": 13800,
+            "max_5m_label_endpoints_by_deadline": 12880
+          },
+          "test": {
+            "start": "2022-11-02",
+            "end": "2022-12-30",
+            "scheduled_sessions": 42,
+            "morning_sessions": 42,
+            "scheduled_1m_decisions": 3150,
+            "max_5m_label_endpoints_by_deadline": 2940
+          },
+          "embargo_sessions": [
+            "2022-11-01"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2023-03-29",
+            "scheduled_sessions": 289,
+            "morning_sessions": 288,
+            "scheduled_1m_decisions": 21600,
+            "max_5m_label_endpoints_by_deadline": 20160
+          },
+          "test": {
+            "start": "2023-04-03",
+            "end": "2023-06-28",
+            "scheduled_sessions": 59,
+            "morning_sessions": 59,
+            "scheduled_1m_decisions": 4425,
+            "max_5m_label_endpoints_by_deadline": 4130
+          },
+          "embargo_sessions": [
+            "2023-03-31"
+          ]
+        }
+      ]
+    },
+    {
+      "train": {
+        "start": "2022-02-01",
+        "end": "2023-12-29",
+        "scheduled_sessions": 474,
+        "morning_sessions": 472,
+        "scheduled_1m_decisions": 35400,
+        "max_5m_label_endpoints_by_deadline": 33040
+      },
+      "test": {
+        "start": "2024-01-03",
+        "end": "2024-08-30",
+        "scheduled_sessions": 144,
+        "morning_sessions": 144,
+        "scheduled_1m_decisions": 10740,
+        "max_5m_label_endpoints_by_deadline": 10020
+      },
+      "embargo_sessions": [
+        "2024-01-01",
+        "2024-01-02"
+      ],
+      "inner": [
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2022-10-31",
+            "scheduled_sessions": 185,
+            "morning_sessions": 184,
+            "scheduled_1m_decisions": 13800,
+            "max_5m_label_endpoints_by_deadline": 12880
+          },
+          "test": {
+            "start": "2022-11-02",
+            "end": "2022-12-30",
+            "scheduled_sessions": 42,
+            "morning_sessions": 42,
+            "scheduled_1m_decisions": 3150,
+            "max_5m_label_endpoints_by_deadline": 2940
+          },
+          "embargo_sessions": [
+            "2022-11-01"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2023-03-29",
+            "scheduled_sessions": 289,
+            "morning_sessions": 288,
+            "scheduled_1m_decisions": 21600,
+            "max_5m_label_endpoints_by_deadline": 20160
+          },
+          "test": {
+            "start": "2023-04-03",
+            "end": "2023-06-28",
+            "scheduled_sessions": 59,
+            "morning_sessions": 59,
+            "scheduled_1m_decisions": 4425,
+            "max_5m_label_endpoints_by_deadline": 4130
+          },
+          "embargo_sessions": [
+            "2023-03-31"
+          ]
+        },
+        {
+          "train": {
+            "start": "2022-02-01",
+            "end": "2023-06-30",
+            "scheduled_sessions": 350,
+            "morning_sessions": 349,
+            "scheduled_1m_decisions": 26175,
+            "max_5m_label_endpoints_by_deadline": 24430
+          },
+          "test": {
+            "start": "2023-07-04",
+            "end": "2023-09-28",
+            "scheduled_sessions": 61,
+            "morning_sessions": 61,
+            "scheduled_1m_decisions": 4575,
+            "max_5m_label_endpoints_by_deadline": 4270
+          },
+          "embargo_sessions": [
+            "2023-07-03"
+          ]
+        }
+      ]
+    }
+  ],
+  "calibration": {
+    "start": "2024-09-03",
+    "end": "2024-12-31",
+    "scheduled_sessions": 82,
+    "morning_sessions": 81,
+    "scheduled_1m_decisions": 6075,
+    "max_5m_label_endpoints_by_deadline": 5670,
+    "embargo_sessions": [
+      "2024-09-02"
+    ],
+    "method": null
+  },
+  "selection": {
+    "primary_metric": "paired Brier loss on common ready outcomes, report paired log loss and coverage",
+    "rule": "inner folds only for candidate selection; outer tests evaluate selection rule; do not tune from outer tests or calibration",
+    "minimum_coverage_and_sample_thresholds": null,
+    "uncertainty_method": null
+  },
+  "blocked": [
+    "Independent reader and launcher acceptance",
+    "Mint fixture sandbox verification",
+    "Owner rights attestation and governance adoption",
+    "Actual local counts-only inspection and dataset admission",
+    "Review and freeze exact feature recipe, decimal representation, calendar mask and budgets",
+    "Durable experiment ledger and real-data adapter separate from synthetic rehearsal",
+    "Explicit fitting authorization"
+  ],
+  "notes": [
+    "Counts are scheduled upper bounds, not observations. Evening-only sessions have zero morning decisions. DR morning session ends 10:00. Morning decision close slots counted from 09:16 through min(10:30, session end); deadline removes last five possible endpoints. Warmup, absent bars, hypothetical releases and purge may further reduce count.",
+    "Calendar counts derived using a JavaScript translation of the pinned source holiday and override constants, cross-checked against the registered 743/703 scheduled session totals. Original Python planner and full suite not executed in this turn.",
+    "The approved synthetic planner currently includes ordinary non-probe days within excluded whole months, and its coverage is full-window, not morning-only. Future adapter must apply reviewed batch mask and morning denominators before building any dataset; this document is not executable under the existing synthetic interface.",
+    "No historical availability claims; close-to-close outcome not executable option return. Validation and sealed partitions untouched. Fixed 36 dispatches counts 12 folds times 3 models, not calibration or final refit; real-data row/CPU budgets still to be approved. Existing synthetic cap 20,000 rows does not authorize enlarging it."
+  ]
+}
