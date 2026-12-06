@@ -17,7 +17,7 @@ BLOBS = {
     'retrospective_storage.py':'54436340605c465c3df91350a767e0d100f909f3',
     'retrospective_full_inspection.py':'ceda6d759bf233cb60d0d216689dc47af93b1e6d',
     'retrospective_production_inspection.py':'f71efbc04f3568f741294b3a73381bd582fc51ef',
-    'retrospective_journal.py':'0b4cac57048f9ab889d119bb40c3ff0e8cb0af8f',
+    'retrospective_journal.py':'6bab9cb4798d90be93600f6af1a71917c38d91f3',
     'retrospective_launcher.py':'158f62c367063f039c6dd7c37c8c40380b9f8264',
     'retrospective_sandbox_probe.py':'81d51ecbc254ab5703b8e0d07b844063fd71d800',
     'tests/test_retrospective_full_inspection.py':'f41b7646c4279285e8ae1731c933e8ac3b48bba8',

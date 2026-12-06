@@ -1,0 +1,7 @@
+# Full-reader fixture R3 — journal transport correction
+
+Operator R2 at e1a35e9f50ac2ef830eb69b620bc0e2c55dc5373: 3/3 generated permission tests passed (0.283 seconds); integrated rehearsal BLOCKED. Diagnostic reached read_journal -> subprocess.Popen -> _get_devnull and FileNotFoundError /dev/null, after custody preflight. Qodo marked its mutable source import finding resolved at R2.
+
+R3 retains the original sandbox mount policy. The journal worker now uses a private stderr pipe, reads at most one stderr byte, rejects any stderr with a fixed diagnostic, and closes all three pipes. Existing stdout cap, wall timeout and cleanup retained. No new device mounts, no exposure of host /dev or forwarding worker stderr.
+
+Actual local execution in /mnt/data/nifty-journal-r3: CPython 3.13.5, python3 -B -m unittest -v test_retrospective_journal_stderr, 5 tests passed in 0.288s. Original journal verified against Git blob 0b4cac57048f9ab889d119bb40c3ff0e8cb0af8f before editing. Tested module blob 6bab9cb4798d90be93600f6af1a71917c38d91f3; tests 2e483e80e7734eeb6ad17ff5402704c43b5cc6e9. Actual SQLite subprocess with mocked Popen._get_devnull failure, stderr rejection including large and late output, duplex transfer, exact stdout cap and real timeout tested. This simulates the missing device at Python transport level; no actual namespace executed here. Fixture launcher pin updated; full rehearsal and combined regressions require Mint execution. Production gates remain disabled. No real data, acquisition, fitting, spending or independent final acceptance.
