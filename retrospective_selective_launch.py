@@ -6,6 +6,8 @@ from io import StringIO
 from pathlib import Path
 import json
 import os
+import resource
+import time
 import stat
 import sys
 import tempfile
@@ -17,8 +19,9 @@ BLOBS = {
     'retrospective_production_inspection.py':'f71efbc04f3568f741294b3a73381bd582fc51ef',
     'retrospective_journal.py':'6bab9cb4798d90be93600f6af1a71917c38d91f3',
     'retrospective_launcher.py':'158f62c367063f039c6dd7c37c8c40380b9f8264',
-    'retrospective_sandbox_probe.py':'0753f53138f3f41fdb34895a70c1264e822683f0',
-    'retrospective_fixture_launch.py':'61cefb40351793867e6e2fccfa595ca0ac7457d7',
+    'retrospective_sandbox_probe.py':'bebef8496c608222a89fe5af5892c9f8ad44cd3c',
+    'retrospective_fixture_launch.py':'dddcc48e04b68062848d7b4c59143be9381a0781',
+    'retrospective_fullsize_fixture.py':'bfef8a5b4e30dd562f3e33d29947b5d9c752556c',
     'retrospective_projection.py':'ffb5a6e42e0a2c6c1b83ef9dad491ce59bc65a80',
     'retrospective_projection_plan.py':'28282689fc749980a3e440d4e35f97598be0800c',
     'tests/test_retrospective_full_inspection.py':'f41b7646c4279285e8ae1731c933e8ac3b48bba8',
@@ -131,11 +134,13 @@ def _verify_projection(root, manifest):
         raise ValueError('excluded path visible')
 
 
-def _child(uid, hidden, ns):
+def _child(uid, hidden, ns, *, full_size=False):
     root=Path('/fixture')
     _pinned(root); _imports(root)
     import retrospective_sandbox_probe as probe
     from retrospective_fixture_launch import _exact_report
+    if full_size:
+        from retrospective_fullsize_fixture import exact_report as _exact_report
     from retrospective_production_inspection import _bound
     from retrospective_launcher import _unique
     with (root/'projection.json').open('rb') as f:
@@ -143,7 +148,7 @@ def _child(uid, hidden, ns):
     extra={DEST+'/'+name for name in manifest}
     buf=StringIO()
     with redirect_stdout(buf):
-        code=probe._child(uid,hidden,ns,extra_mounts=extra)
+        code=probe._child(uid,hidden,ns,extra_mounts=extra,full_size=full_size)
     if code!=0:
         raise ValueError('namespace or mount checks failed')
     checks=probe._validate(buf.getvalue().encode('ascii'))
@@ -154,13 +159,23 @@ def _child(uid, hidden, ns):
     cfg=json.loads((root/'generated-config.json').read_text('ascii'),object_pairs_hook=_unique)
     if set(cfg)!={'expected','pins','charged'}:
         raise ValueError('fixture config mismatch')
+    started=time.monotonic()
     report=_bound(projected/'app',projected/'references',**cfg)
     _exact_report(report)
     _verify_projection(projected,manifest)
-    print(json.dumps(dict(checks=checks,report=report,projected_files=len(manifest)),sort_keys=True))
+    result=dict(checks=checks,report=report,projected_files=len(manifest))
+    if full_size:
+        usage=resource.getrusage(resource.RUSAGE_SELF)
+        worker=resource.getrusage(resource.RUSAGE_CHILDREN)
+        result['metrics']=dict(reader_wall_ms=round((time.monotonic()-started)*1000),
+            reader_cpu_ms=round((usage.ru_utime+usage.ru_stime)*1000),
+            reader_peak_rss_kib=usage.ru_maxrss,
+            journal_children_cpu_ms=round((worker.ru_utime+worker.ru_stime)*1000),
+            journal_children_peak_rss_kib=worker.ru_maxrss)
+    print(json.dumps(result,sort_keys=True))
 
 
-def _run_staged(parent,code):
+def _run_staged(parent,code,*,full_size=False):
     import retrospective_sandbox_probe as probe
     from retrospective_fixture_launch import _generated,_snapshot,_exact_report
     from retrospective_projection_plan import _fixture_plan
@@ -177,7 +192,11 @@ def _run_staged(parent,code):
                 raise ValueError('unsupported runtime layout')
             links.append((name,target[1:]))
         elif os.path.isdir(name): links.append((name,None))
-    _generated(parent)
+    if full_size:
+        from retrospective_fullsize_fixture import generate_full_size, exact_report as _exact_report
+        eligible_bytes=generate_full_size(parent)
+    else:
+        _generated(parent)
     source=parent/'generated'
     # Deliberately plant excluded synthetic files in the unmounted source.
     for name in SENTINELS:
@@ -206,22 +225,40 @@ def _run_staged(parent,code):
         cmd[pos:pos]=binds
         cmd[cmd.index('/fixture/probe.py')]='/fixture/retrospective_selective_launch.py'
         # Fixed trusted generated-only command. No inherited source FDs.
-        result=json.loads(_bounded_fixture_command(cmd,seconds=60),object_pairs_hook=_unique)
-        if type(result) is not dict or set(result)!={'checks','report','projected_files'} or (
+        if full_size: cmd.append('--full-size')
+        started=time.monotonic()
+        result=json.loads(_bounded_fixture_command(cmd,seconds=120 if full_size else 60),object_pairs_hook=_unique)
+        wall_ms=round((time.monotonic()-started)*1000)
+        fields={'checks','report','projected_files'} | ({'metrics'} if full_size else set())
+        if type(result) is not dict or set(result)!=fields or (
                 type(result['projected_files']) is not int or result['projected_files']!=COUNT):
             raise ValueError('selective result mismatch')
         probe._validate(json.dumps(result['checks']).encode('ascii'))
         _exact_report(result['report'])
+        if full_size:
+            metrics=result['metrics']
+            bounds=dict(reader_wall_ms=120000,reader_cpu_ms=60000,
+                reader_peak_rss_kib=524288,journal_children_cpu_ms=4000,
+                journal_children_peak_rss_kib=262144)
+            if type(metrics) is not dict or set(metrics)!=set(bounds) or any(
+                    type(metrics[k]) is not int or not 0<=metrics[k]<=v for k,v in bounds.items()):
+                raise ValueError('generated resource report mismatch')
     if _snapshot(source)!=before or hidden.read_bytes()!=probe.MARKER:
         raise ValueError('generated originals changed')
-    return dict(status='PASS',evidence='SELECTIVE_GENERATED_READER_ONLY',
+    output=dict(status='PASS',evidence='SELECTIVE_GENERATED_READER_ONLY',
                 namespace_checks=len(result['checks']),projected_files=COUNT,
-                fixture_sessions=34,excluded_sentinels=len(SENTINELS),
+                fixture_sessions=703 if full_size else 34,excluded_sentinels=len(SENTINELS),
                 source_files_unchanged=True,real_inspection_authorized=False,
                 real_training_authorized=False)
+    if full_size:
+        output.update(profile='FULL_SIZE_GENERATED',eligible_raw_bytes=eligible_bytes,
+            generated_1m=262140,generated_5m=52428,
+            sandbox_wall_ms=wall_ms,resource_metrics=metrics)
+    return output
 
 
-def run():
+def run(*,full_size=False):
+    if type(full_size) is not bool: raise ValueError('invalid fixture profile')
     if os.getuid()!=os.geteuid() or os.geteuid()==0:
         raise ValueError('normal user required')
     if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
@@ -237,16 +274,17 @@ def run():
                 p=code/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(raw)
             (code/'retrospective_selective_launch.py').write_bytes(own)
             _pinned(code); _imports(code)
-            return _run_staged(parent,code)
+            return _run_staged(parent,code,full_size=full_size)
     finally: os.umask(old)
 
 
 if __name__=='__main__':
     try:
-        if len(sys.argv)==10 and sys.argv[1]=='--fixture-child':
-            _child(int(sys.argv[2]),sys.argv[3],sys.argv[4:])
-        elif len(sys.argv)==1:
-            print(json.dumps(run(),indent=2,sort_keys=True))
+        if sys.argv[1:2]==['--fixture-child'] and (
+                len(sys.argv)==10 or (len(sys.argv)==11 and sys.argv[-1]=='--full-size')):
+            _child(int(sys.argv[2]),sys.argv[3],sys.argv[4:10],full_size=len(sys.argv)==11)
+        elif sys.argv[1:] in ([],['--full-size']):
+            print(json.dumps(run(full_size=len(sys.argv)==2),indent=2,sort_keys=True))
         else: raise ValueError('unsupported arguments')
     except Exception:
         # Generated-only diagnostic. Never use this CLI on originals.
