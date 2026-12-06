@@ -46,12 +46,53 @@ def _parent(root, parts):
         os.close(fd)
 
 
+class Selection:
+    """Fixed, borrowed file-descriptor view; no source roots or pin method.
+
+    Valid only while its owning collection is open. This is an API boundary
+    for cooperating Python callers, not a hostile-code isolation mechanism.
+    Never close a borrowed descriptor or use it after the context exits.
+    """
+    __slots__ = ('__entries', '__active')
+
+    def __init__(self, entries):
+        object.__setattr__(self, '_Selection__entries', tuple(entries))
+        object.__setattr__(self, '_Selection__active', True)
+
+    def __setattr__(self, name, value):
+        raise AttributeError('selection is immutable')
+
+    def __delattr__(self, name):
+        raise AttributeError('selection is immutable')
+
+    def _invalidate(self):
+        object.__setattr__(self, '_Selection__active', False)
+
+    def _checked(self):
+        if not self.__active:
+            raise ValueError('selection expired')
+        return self.__entries
+
+    def destinations(self):
+        return tuple(dest for dest, _, _ in self._checked())
+
+    def descriptor(self, dest):
+        dest = _parts(dest)
+        for key, fd, identity in self._checked():
+            if key == dest:
+                if _identity(os.fstat(fd)) != identity:
+                    raise ValueError('selected descriptor changed')
+                return fd
+        raise KeyError('destination not selected')
+
+
 class PinnedFiles:
     """Private generated-fixture helper. No data-origin or authorization claim."""
     def __init__(self):
         self._entries={}
         self._bytes=0
         self._closed=False
+        self._selection=None
 
     def __enter__(self):
         if self._closed: raise ValueError('projection closed')
@@ -61,12 +102,14 @@ class PinnedFiles:
         self.close()
 
     def close(self):
+        if self._selection is not None:
+            self._selection._invalidate()
         for _,_,fd,_ in self._entries.values(): os.close(fd)
         self._entries.clear(); self._closed=True
 
     def pin(self, root, parts, dest, cap):
         parts=_parts(parts); dest=_parts(dest)
-        if self._closed or type(cap) is not int or not 0<=cap<=MAX_FILE:
+        if self._closed or self._selection is not None or type(cap) is not int or not 0<=cap<=MAX_FILE:
             raise ValueError('invalid projection budget or state')
         if dest in self._entries:
             old_root,old_parts,_,identity=self._entries[dest]
@@ -128,6 +171,15 @@ class PinnedFiles:
     def destinations(self):
         if self._closed: raise ValueError('projection closed')
         return tuple(sorted(self._entries))
+
+    def freeze(self):
+        """Seal once; expose only the selected regular-file descriptors."""
+        if self._closed or self._selection is not None:
+            raise ValueError('projection cannot be frozen')
+        self.recheck()
+        self._selection=Selection((dest,self._entries[dest][2],self._entries[dest][3])
+                                  for dest in self.destinations())
+        return self._selection
 
     def totals(self):
         if self._closed: raise ValueError('projection closed')

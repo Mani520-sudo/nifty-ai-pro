@@ -91,7 +91,11 @@ def _fixture_plan(base, *, expected, pins, charged):
                 raise ValueError('raw size mismatch')
         p.recheck()
         _quiet(fd)
-        yield p
+        selection=p.freeze()
+        selected_paths=selection.destinations()
+        yield selection
+        if p.destinations()!=selected_paths:
+            raise ValueError('projection selection changed')
         p.recheck()
         _quiet(fd)
         # Revalidate the checked metadata content that controls the raw paths.

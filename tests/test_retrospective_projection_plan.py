@@ -46,6 +46,18 @@ class ProjectionPlanTests(unittest.TestCase):
                 with self.assertRaises(BlockingIOError): fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
             finally: os.close(fd)
 
+    def test_cannot_extend_selection(self):
+        excluded=self.store/'sealed/raw/validation'
+        excluded.mkdir(mode=0o700); (excluded/'sentinel').write_bytes(b'not allowed')
+        with self.plan() as selected:
+            self.assertFalse(hasattr(selected,'pin'))
+            self.assertFalse(hasattr(selected,'_entries'))
+            self.assertFalse(hasattr(selected,'read'))
+            with self.assertRaises(KeyError):
+                selected.descriptor(STORE+('sealed','raw','validation','sentinel'))
+            self.assertEqual(len(selected.destinations()),160)
+        with self.assertRaises(ValueError): selected.destinations()
+
     def test_tampered_receipt_before_raw_open(self):
         receipt=sorted((self.store/'sealed/receipts/development').iterdir())[-1]
         receipt.write_bytes(receipt.read_bytes()+b' ')

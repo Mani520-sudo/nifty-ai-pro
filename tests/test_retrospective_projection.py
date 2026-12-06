@@ -68,6 +68,23 @@ class ProjectionTests(unittest.TestCase):
         try: fcntl.flock(other,fcntl.LOCK_EX|fcntl.LOCK_NB)
         finally: os.close(other)
 
+    def test_frozen_selection(self):
+        with PinnedFiles() as p:
+            p.pin(self.fd,('allowed','data'),('x',),3)
+            view=p.freeze()
+            self.assertEqual(view.destinations(),(('x',),))
+            self.assertEqual(os.pread(view.descriptor(('x',)),3,0),b'abc')
+            self.assertFalse(hasattr(view,'pin'))
+            self.assertFalse(hasattr(view,'_entries'))
+            self.assertFalse(hasattr(view,'read'))
+            with self.assertRaises(AttributeError): view.destinations=()
+            with self.assertRaises(KeyError): view.descriptor(('excluded',))
+            with self.assertRaises(ValueError): p.pin(self.fd,('excluded',),('excluded',),100)
+            with self.assertRaises(ValueError): p.freeze()
+            p.recheck()
+        with self.assertRaises(ValueError): view.descriptor(('x',))
+        with self.assertRaises(ValueError): view.destinations()
+
     def test_limits_and_cleanup(self):
         with PinnedFiles() as p:
             with self.assertRaises(ValueError): p.pin(self.fd,('allowed','data'),('x',),2)
