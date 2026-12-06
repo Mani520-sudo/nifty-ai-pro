@@ -93,7 +93,7 @@ class ReaderR2Tests(unittest.TestCase):
             _inspect(self.db.read_bytes(),steps=100)
 
     def test_subprocess_timeout_fails_closed(self):
-        with patch('retrospective_journal.subprocess.run',side_effect=subprocess.TimeoutExpired('worker',8)):
+        with patch('retrospective_journal._capture_worker',side_effect=subprocess.TimeoutExpired('worker',8)):
             with self.assertRaisesRegex(ValueError,'execution budget exhausted'):
                 read_journal(self.db.read_bytes())
 

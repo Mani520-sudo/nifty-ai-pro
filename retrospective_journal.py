@@ -2,9 +2,11 @@
 from contextlib import closing
 import json
 import math
+import os
 from pathlib import Path
 import re
 import resource
+import selectors
 import sqlite3
 import subprocess
 import sys
@@ -96,22 +98,75 @@ def _inspect(raw, *, seconds=2.0, steps=2000000):
         return registration, attempts, index
 
 
+def _capture_worker(argv, raw, *, timeout=8, cap=MAX_OUTPUT):
+    """Fixed-worker transport; drain stdout while feeding bounded stdin."""
+    deadline = time.monotonic() + timeout
+    p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, close_fds=True,
+                         env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+    try:
+        out = bytearray()
+        pos = 0
+        with closing(selectors.DefaultSelector()) as sel:
+            os.set_blocking(p.stdin.fileno(), False)
+            os.set_blocking(p.stdout.fileno(), False)
+            sel.register(p.stdin, selectors.EVENT_WRITE)
+            sel.register(p.stdout, selectors.EVENT_READ)
+            while sel.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                for key, _ in sel.select(remaining):
+                    if key.fileobj is p.stdin:
+                        try:
+                            pos += os.write(key.fd, raw[pos:pos+65536])
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            raise ValueError('journal worker closed input early') from None
+                        if pos == len(raw):
+                            sel.unregister(p.stdin)
+                            p.stdin.close()
+                    else:
+                        try:
+                            chunk = os.read(key.fd, min(65536, cap+1-len(out)))
+                        except BlockingIOError:
+                            continue
+                        if not chunk:
+                            sel.unregister(p.stdout)
+                            p.stdout.close()
+                        else:
+                            out.extend(chunk)
+                            if len(out) > cap:
+                                raise ValueError('journal output budget exhausted')
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise subprocess.TimeoutExpired(argv, timeout)
+        return p.wait(timeout=remaining), bytes(out)
+    finally:
+        # The trusted journal worker never spawns children. No generic command
+        # interface or descendant-containment claim is made by this helper.
+        if p.poll() is None:
+            p.kill()
+        p.stdin.close()
+        p.stdout.close()
+        p.wait()
+
+
 def read_journal(raw):
     if type(raw) is not bytes or not 0 < len(raw) <= MAX_DB:
         raise ValueError('journal byte limit')
-    # Isolated Python, private pipe, fixed module path; no original file access.
+    # Isolated Python, private bounded pipes, fixed module path.
     try:
-        p = subprocess.run([sys.executable,'-I','-S','-B',str(Path(__file__).resolve())],
-                           input=raw, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=8, check=False, env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
+        code, output = _capture_worker([sys.executable,'-I','-S','-B',str(Path(__file__).resolve())], raw)
     except subprocess.TimeoutExpired:
         raise ValueError('journal execution budget exhausted') from None
-    if p.returncode or len(p.stdout)>MAX_OUTPUT:
+    if code:
         # Only fixed diagnostic codes from the worker; never echo cell data.
-        if p.returncode==2 and p.stdout==b'DDL':
+        if code==2 and output==b'DDL':
             raise ValueError('original journal DDL mismatch')
         raise ValueError('journal validation or execution budget failed')
-    return json.loads(p.stdout)
+    return json.loads(output)
 
 
 def _worker():

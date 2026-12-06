@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import re
 import stat
 import subprocess
 import sys
@@ -15,7 +16,7 @@ NAMESPACES = ('user', 'mnt', 'pid', 'net', 'ipc', 'uts')
 MARKER = b'nifty-generated-sandbox-fixture-v1\n'
 CHECKS = ('namespaces', 'nonroot', 'no_capabilities', 'no_new_privileges',
           'fixture_readonly', 'root_readonly', 'runtime_readonly', 'private_paths_absent',
-          'host_marker_absent', 'environment_clean', 'loopback_only', 'limits')
+          'host_marker_absent', 'environment_clean', 'loopback_only', 'limits', 'mount_tree')
 LIMITS = ((resource.RLIMIT_AS, 256*1024*1024), (resource.RLIMIT_CPU, 4),
           (resource.RLIMIT_NOFILE, 64), (resource.RLIMIT_FSIZE, 0), (resource.RLIMIT_CORE, 0))
 
@@ -37,8 +38,70 @@ def _argv(fixture, hidden, namespaces, uid, links):
                 args += ['--ro-bind', '/usr/lib64', '/usr/lib64']
             args += ['--symlink', target, name]
     return args + ['--ro-bind', str(fixture), '/fixture', '--proc', '/proc',
-                   '--chdir', '/', '--remount-ro', '/', '--', PYTHON, '-I', '-S', '-B',
+                   '--chdir', '/', '--remount-ro', '/proc', '--remount-ro', '/', '--', PYTHON, '-I', '-S', '-B',
                    '/fixture/probe.py', '--fixture-child', str(uid), str(hidden), *namespaces]
+
+
+def _mount_rows(raw):
+    """Parse Linux mountinfo, including octal-escaped mountpoint characters."""
+    if type(raw) is not bytes or not 0 < len(raw) <= 1024*1024:
+        raise ValueError('mountinfo byte limit')
+    def unescape(value):
+        if re.search(rb'\\(?!040|011|012|134)', value):
+            raise ValueError('unknown mountpoint escape')
+        return os.fsdecode(re.sub(rb'\\(040|011|012|134)', lambda m: bytes([int(m[1], 8)]), value))
+    rows = []
+    for line in raw.splitlines():
+        left, sep, right = line.partition(b' - ')
+        fields = left.split(b' ')
+        if not sep or len(fields) < 6 or len(right.split(b' ')) < 3:
+            raise ValueError('invalid mountinfo row')
+        path = unescape(fields[4])
+        if not path.startswith('/') or os.path.normpath(path) != path:
+            raise ValueError('invalid mountpoint')
+        options = fields[5].split(b',')
+        if (b'ro' in options) == (b'rw' in options):
+            raise ValueError('invalid mount access flags')
+        rows.append((path, b'ro' in options))
+        if len(rows) > 8192:
+            raise ValueError('mountinfo row limit')
+    if not rows:
+        raise ValueError('empty mountinfo')
+    return rows
+
+
+def _mountinfo():
+    with open('/proc/self/mountinfo', 'rb') as f:
+        return f.read(1024*1024+1)
+
+
+def _host_mount_guard(raw, sources):
+    # Reject even a separate mount at a source root. An ancestor mount (e.g.
+    # /usr) is allowed; a nested mount below a recursive source is not.
+    roots = {os.path.normpath(str(s)) for s in sources}
+    if not roots or any(not p.startswith('/') or p == '/' for p in roots):
+        raise ValueError('invalid runtime source')
+    if any(path == root or path.startswith(root + '/')
+           for path, _ in _mount_rows(raw) for root in roots):
+        raise ValueError('unexpected host runtime submount')
+
+
+def _child_mount_guard(raw, expected):
+    rows = _mount_rows(raw)
+    return len(rows) == len(expected) and {p for p, _ in rows} == expected and all(ro for _,ro in rows)
+
+
+def _child_mounts():
+    expected = {'/', '/proc', '/fixture', PYTHON, '/usr/lib'}
+    for name in ('/lib', '/lib64'):
+        if os.path.islink(name):
+            target = os.path.realpath(name)
+            if target not in ('/usr/lib', '/usr/lib64'):
+                raise ValueError('unexpected child runtime link')
+            expected.add(target)
+        elif os.path.isdir(name):
+            expected.add(name)
+    return _child_mount_guard(_mountinfo(), expected)
 
 
 def _readonly(path):
@@ -62,7 +125,8 @@ def _child(uid, hidden, namespaces):
                   host_marker_absent=not os.path.lexists(hidden),
                   environment_clean=set(os.environ)<= {'PATH','LC_ALL','PWD'},
                   loopback_only=devices=={'lo'},
-                  limits=all(resource.getrlimit(k)==(v,v) for k,v in LIMITS))
+                  limits=all(resource.getrlimit(k)==(v,v) for k,v in LIMITS),
+                  mount_tree=_child_mounts())
     print(json.dumps(result,sort_keys=True))
     return 0 if all(result.values()) else 2
 
@@ -108,6 +172,12 @@ def run_probe():
             (fixture/'marker').write_bytes(MARKER)
             (fixture/'probe.py').write_bytes(Path(__file__).read_bytes())
             ns=tuple(os.readlink('/proc/self/ns/'+n) for n in NAMESPACES)
+            sources = {str(fixture), str(fixture.resolve()), PYTHON, os.path.realpath(PYTHON), '/usr/lib'}
+            for name, target in links:
+                sources.update((name, os.path.realpath(name)))
+                if target:
+                    sources.add('/'+target)
+            _host_mount_guard(_mountinfo(), sources)
             cmd=_argv(fixture,hidden,ns,os.getuid(),links)
             # Fixed trusted probe emits only small boolean JSON. This is not a
             # general output-bounded production supervisor.
