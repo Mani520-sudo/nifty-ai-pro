@@ -361,8 +361,29 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
     generated synthetic fixtures. No data reader, account access, persistent
     model artifact, validation/holdout, execution, or actual admission.
     """
+    return _run_experiment(trials,recipe=recipe,evaluation_spec=evaluation_spec,
+                           models=models,budget=budget)
+
+
+def run_logged_experiment(trials,*,recipe,evaluation_spec,models,budget,ledger_path,manifest):
+    """Synthetic-only candidate. Return experiment and durable accounting counts.
+
+    Manifest digests are caller declarations, not provenance authentication.
+    Requires a fresh ledger; no resumption. No actual-data admission or fitting
+    authorization. The existing unlogged rehearsal API is unchanged.
+    """
+    return _run_experiment(trials,recipe=recipe,evaluation_spec=evaluation_spec,
+                           models=models,budget=budget,ledger_config=(ledger_path,manifest))
+
+
+def _run_experiment(trials,*,recipe,evaluation_spec,models,budget,ledger_config=None):
     plan,planned,ordered,attempts,rows,windows = _preflight(
         trials,recipe,evaluation_spec,models,budget)
+    requested = tuple((t.outer_index,t.inner_index) for t,_,_,_ in ordered)
+    accounting = None
+    if ledger_config is not None:
+        from research_ledger_hooks import RunAccounting
+        accounting = RunAccounting(*ledger_config,requested,tuple(m.model_id for m in models))
     results = []
     for t,coverage,input_rows,input_windows in ordered:
         verified_counts = {}
@@ -388,6 +409,8 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
             coverage = prepared.coverage
             stage = 'prediction'
             for i,m in enumerate(models):
+                if accounting is not None:
+                    accounting.before_dispatch(t.outer_index,t.inner_index,m.model_id)
                 actual[i] = ModelAttempt(m.model_id,True,'dispatch_failed')
                 result = _predict(prepared,m)
                 predictions.append(result)
@@ -416,6 +439,10 @@ def run_experiment(trials,*,recipe,evaluation_spec,models,budget):
             t.score_asof,status,p,z,zh,scores,error,failure,coverage,
             tuple(actual),input_rows,input_windows,tuple(outcome_progress.values()),
             outcomes_complete))
-    requested = tuple((t.outer_index,t.inner_index) for t,_,_,_ in ordered)
-    return Experiment(recipe,evaluation_spec,models,budget,planned,requested,
-                      tuple(results),attempts,rows,windows)
+        if accounting is not None:
+            accounting.after_trial(results[-1])
+    result = Experiment(recipe,evaluation_spec,models,budget,planned,requested,
+                        tuple(results),attempts,rows,windows)
+    if accounting is not None:
+        return result,accounting.summary()
+    return result

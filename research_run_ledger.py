@@ -16,7 +16,8 @@ from pathlib import Path
 VERSION = 'synthetic-dispatch-ledger-v1'
 MODELS = ('frequency', 'logistic', 'hist_gradient')
 HEX = re.compile(r'[0-9a-f]{64}')
-FAILURES = ('preprocessing', 'prediction', 'outcomes', 'scoring', 'interrupted')
+FAILURES = ('preprocessing', 'prediction', 'outcomes', 'scoring', 'interrupted',
+            'insufficient_classes', 'fit_or_prediction_failed')
 
 
 def _json(value):
@@ -55,7 +56,7 @@ def _manifest(m):
             or any(type(v) is not str or v not in MODELS for v in models)
             or len(set(models)) != len(models) or 'frequency' not in models):
         raise ValueError('invalid model list')
-    if not _integer(m['max_attempts'], len(keys)*len(models), 96):
+    if not _integer(m['max_attempts'], len(keys)*len(models), len(keys)*len(models)):
         raise ValueError('invalid dispatch budget')
     return _json(m), [(o, i, model) for o, i in keys for model in models]
 

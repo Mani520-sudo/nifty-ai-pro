@@ -1,5 +1,6 @@
 import copy
 import multiprocessing as mp
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,6 +26,11 @@ def race(path, m, q):
         q.put('reserved')
     except ValueError:
         q.put('rejected')
+
+
+def crash_after_reserve(path, m):
+    ledger.reserve(path,m,0,0,'frequency')
+    os._exit(23)
 
 
 class LedgerTests(unittest.TestCase):
@@ -87,6 +93,22 @@ class LedgerTests(unittest.TestCase):
             for p in ps:
                 if p.is_alive(): p.kill(); p.join()
             q.close(); q.join_thread()
+
+    def test_budget_exact_slot_count(self):
+        for cap in (0,3,5,96,True):
+            m=copy.deepcopy(self.m); m['max_attempts']=cap
+            with self.assertRaises(ValueError): ledger.create(self.path.with_name('other.db'),m)
+            self.assertFalse(self.path.with_name('other.db').exists())
+
+    def test_abrupt_exit_keeps_reservation_spent(self):
+        p=mp.get_context('spawn').Process(target=crash_after_reserve,args=(self.path,self.m))
+        try:
+            p.start(); p.join(10)
+            self.assertEqual(p.exitcode,23)
+            self.assertEqual(ledger.inspect(self.path,self.m)['counts']['reserved'],1)
+            with self.assertRaises(ValueError): ledger.reserve(self.path,self.m,0,0,'frequency')
+        finally:
+            if p.is_alive(): p.kill(); p.join()
 
     def test_no_missing_file_creation(self):
         missing=self.path.with_name('missing.db')
