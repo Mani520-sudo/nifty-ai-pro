@@ -1,0 +1,14 @@
+# Consolidated independent release-review packet (pre-activation)
+
+Target public baseline: 7a277c81213e74c3f3e88b7091416b7dfa950bb7.
+Do not treat the proposed activation design as implemented. This review can accept the corrected reader core and the activation design separately, not grant real inspection or fitting. No private files, market data, tokens, account information, remote host access, installations requiring payment, automatic code edits or merges.
+
+Inspect the exact source, earlier R1 report at 1699afed4830d9ab4569036e9b66bfc0036ef317, Qodo PRs 29–31 and RETROSPECTIVE_MINT_R3_PASS.md. Read architecture/proposals/ADR-OWNER-ATTESTED-PRIVATE-RESEARCH-2026-12-06.md and the companion PRODUCTION_ACTIVATION_SPEC_DRAFT.md. Verify that three R1 findings are fixed (exact timestamps, SQL token/schema identity, bounded journal work); check later IPC changes, mount-tree guards, fixed scope, lock and file custody, output schema and denominator reconciliation. Check disabled production gates remain before I/O. Distinguish actual independently executed tests, operator-reported evidence, and static review.
+
+If execution available in a personal non-root isolated environment, run once on generated fixtures:
+```sh
+PYTHONPATH=.:tests python -B -m unittest -v test_retrospective_inspection test_retrospective_storage test_retrospective_full_inspection test_retrospective_production_inspection test_retrospective_reader_r2 test_retrospective_launcher test_retrospective_sandbox_probe test_retrospective_qodo_fixes test_retrospective_fixture_launch test_retrospective_journal_stderr
+```
+The root-owned bundle test may legitimately skip under a non-root account; report it separately. The real generated namespace rehearsal requires suitable Linux/Bubblewrap and must not be claimed if not actually run. No need to run unrelated research tests. Report exact command, SHA, runtime versions, elapsed, pass/fail/skip/exit status and reproduction for any defect.
+
+Assess the selective projection design for feasibility, race/identity handling, lock preservation, mount isolation, resource bounds and review/activation separation. Identify only necessary blockers, with concrete fix and regression suggestions. A design acceptance is not a production launcher approval. Explicit verdicts: CORRECTED_READER_CORE ACCEPT/CHANGES_REQUIRED/BLOCKED; ACTIVATION_DESIGN ACCEPT/CHANGES_REQUIRED/BLOCKED; SYNTHETIC_EXECUTION PASS/FAIL/NOT_RUN with skips; PRODUCTION_ACTIVATION NOT_IMPLEMENTED; OWNER_RIGHTS UNKNOWN; INDEPENDENT_CUSTODY UNVERIFIED; HISTORICAL_ASOF BLOCKED; REAL_INSPECTION and FITTING NOT_AUTHORIZED. No approval from a matching hash alone. Return sanitized report only; preserve prior reviews. Do not request premium execution until owner chooses reviewer; this packet is ready for a targeted review.
