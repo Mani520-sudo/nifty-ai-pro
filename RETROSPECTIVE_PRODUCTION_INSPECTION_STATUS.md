@@ -1,0 +1,11 @@
+# Original-layout production inspection candidate (disabled)
+
+CPython 3.13.5, actual container test run: 38/38 in 2.172 seconds (10 parser + 12 storage + 8 full inventory + 8 new production binding tests). Tested blobs:
+- retrospective_inspection.py 5a3f5c3b66388be0b1ab2163d9be8d7ba1ca849a
+- retrospective_production_inspection.py 66d006ccf2c1f1a6040d7fd11194441ad8bae419
+- tests/test_retrospective_production_inspection.py 798a2c92a86949363c66588cc47dd1a457eea0eb
+- prior storage/full code and tests unchanged.
+
+Original fixed registered fingerprint, twelve engine identities, five historical pins and listed reference children, adjacent anchor, original DDL including index and autoindexes, exact reported 120 stored attempts / 37,192,461 bytes, per-receipt retrieval within dispatch/finish, all 68 allowed raw hashes before any price parsing. Shared pure diagnostic kernel separates production binding from synthetic fixture labels. Original protected payloads never opened; tests only generated temporary files. Successful test preserved all fixture file bytes. No raw output, no real store access, no network or spending.
+
+RELEASE_REVIEW_SHA256 is deliberately None. Public inspection entry is disabled before IO. Private helper is not an OS security boundary; never invoke it on actual holdings to bypass the release gate. Independent review of code and proposed owner-attested policy, actual locally dated owner rights attestation and separately pinned authentic review/release change are outstanding. No proof of identity from self-supplied attestation. Exact production reference directory and existing owner/permission compatibility not confirmed; do not alter permissions or copy restricted data merely to make it pass. Trusted stable directory ancestors and cooperating writers assumed. Final historical review text is nonempty check only, not independently pinned. Strict original journal/charge assumptions may block on actual mismatch; do not adjust to pass. Clock precision and resource limits, release gate and exact DDL should receive particular independent scrutiny. No real training, sealed/validation payload inspection, acquisition or accounting reset. Earlier R1/R2 remain blocked.

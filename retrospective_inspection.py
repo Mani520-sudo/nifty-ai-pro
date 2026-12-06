@@ -176,6 +176,15 @@ def inspect_fixture_month(*, fixture_id, registration, expected_registration_sha
     """
     if type(fixture_id) is not str or not re.fullmatch(r'synthetic:[a-z0-9_-]{1,64}',fixture_id):
         raise ValueError('synthetic fixture required')
+    report = _inspect_month(registration=registration, expected_registration_sha256=expected_registration_sha256,
+                            year=year, month=month, receipt_index=receipt_index, objects=objects)
+    return dict(report,version=VERSION,evidence_class='SYNTHETIC_ONLY',
+                independent_custody_authenticated=False,historical_release_authenticated=False,
+                lifetime_accounting_authenticated=False,real_training_authorized=False)
+
+
+def _inspect_month(*, registration, expected_registration_sha256, year, month, receipt_index, objects):
+    """Pure internal diagnostic kernel. Caller must establish scope and authority."""
     a,b,grids,jobs=_scope(registration,expected_registration_sha256,year,month)
     if type(receipt_index) is not dict or type(objects) is not dict:
         raise ValueError('in-memory fixture dictionaries required')
@@ -213,6 +222,4 @@ def inspect_fixture_month(*, fixture_id, registration, expected_registration_sha
         report['compared_5m']+=len(grids[5][d]); report['different_5m']+=diff
         report['rollup_disagreement_sessions']+=int(diff>0)
         report['complete_consistent_sessions']+=int(diff==0)
-    return dict(report,version=VERSION,evidence_class='SYNTHETIC_ONLY',
-                independent_custody_authenticated=False,historical_release_authenticated=False,
-                lifetime_accounting_authenticated=False,real_training_authorized=False)
+    return report
