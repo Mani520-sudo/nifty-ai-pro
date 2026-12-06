@@ -6,6 +6,8 @@ from hashlib import sha256
 import json
 import re
 
+from warehouse_plan import calendar_day, split, EMBARGO
+
 CLASS = 'SYNTHETIC_RETROSPECTIVE_ARCHIVE_V1'
 # Frozen ordinary-development probe dates from the proposed protocol's calendar.
 PROBES = (date(2022, 1, 3), date(2024, 4, 10))
@@ -89,6 +91,24 @@ def _pairs(pairs):
     return out
 
 
+def scheduled_windows(day, minutes):
+    """Registered native close grids; calendar-only, including excluded days."""
+    if (type(day) is not date or not date(2022, 1, 1) <= day <= date(2024, 12, 31)
+            or type(minutes) is not int or minutes not in (1, 5)):
+        raise ValueError('development calendar and native cadence required')
+    result = []
+    step = timedelta(minutes=minutes)
+    for opening, closing in calendar_day(day)['windows']:
+        a = datetime.fromisoformat(f'{day}T{opening}:00').replace(tzinfo=IST)
+        b = datetime.fromisoformat(f'{day}T{closing}:00').replace(tzinfo=IST)
+        if b <= a or (b-a) % step:
+            raise ValueError('unsupported registered native window')
+        grid = tuple((a+i*step).astimezone(timezone.utc)
+                     for i in range(1, (b-a)//step+1))
+        result.append((opening, closing, grid))
+    return tuple(result)
+
+
 def fixture_clocks(m, payload, *, expected_registration_sha256,
                    expected_manifest_sha256, delay_native_bars):
     """Verify generated clock-only JSON fixture, not a market data payload.
@@ -96,8 +116,8 @@ def fixture_clocks(m, payload, *, expected_registration_sha256,
     Expected digests are synthetic trust inputs, not signed custody evidence.
     Scope/identity checked before payload processing. No price rows, calendar
     certification, admission authority, real availability or fitting. The
-    clock list uses whole-second UTC and native alignment to 09:15 IST;
-    session-specific calendar and complete-grid checks are a later gate.
+    clock list uses exact registered session close grids and whole-second UTC.
+    Completeness is accounted for separately; gaps are not filled.
     """
     a, b, retrieval = _scope(m)
     identity = manifest_digest(m)
@@ -115,17 +135,16 @@ def fixture_clocks(m, payload, *, expected_registration_sha256,
             or doc['evidence_class'] != CLASS or type(doc['bar_closes_utc']) is not list
             or len(doc['bar_closes_utc']) > 12000):
         raise ValueError('clock-only synthetic payload required')
+    allowed = {stamp for i in range((b-a).days+1)
+               for day in (a+timedelta(days=i),)
+               if split(day)=='development' and day not in EMBARGO
+               for _, _, grid in scheduled_windows(day, m.minutes) for stamp in grid}
     previous = None
     result = []
     for stamp in doc['bar_closes_utc']:
         close = _utc(stamp)
-        local = close.astimezone(IST)
-        opening = local.replace(hour=9, minute=15, second=0)
-        elapsed = local - opening
-        if (not a <= local.date() <= b or local.date() in PROBES
-                or not timedelta(minutes=m.minutes) <= elapsed <= timedelta(minutes=375)
-                or elapsed % timedelta(minutes=m.minutes) != timedelta(0)
-                or close >= retrieval or (previous is not None and close <= previous)):
+        if (close not in allowed or close >= retrieval
+                or (previous is not None and close <= previous)):
             raise ValueError('invalid fixture clock sequence')
         assumed = close + timedelta(minutes=m.minutes * delay_native_bars)
         result.append(FixtureClock(identity, stamp, m.retrieved_utc,
