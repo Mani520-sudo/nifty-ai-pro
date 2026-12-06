@@ -91,7 +91,7 @@ def _child_mount_guard(raw, expected):
     return len(rows) == len(expected) and {p for p, _ in rows} == expected and all(ro for _,ro in rows)
 
 
-def _child_mounts():
+def _child_mounts(extra=()):
     expected = {'/', '/proc', '/fixture', PYTHON, '/usr/lib'}
     for name in ('/lib', '/lib64'):
         if os.path.islink(name):
@@ -101,14 +101,14 @@ def _child_mounts():
             expected.add(target)
         elif os.path.isdir(name):
             expected.add(name)
-    return _child_mount_guard(_mountinfo(), expected)
+    return _child_mount_guard(_mountinfo(), expected | set(extra))
 
 
 def _readonly(path):
     return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
 
 
-def _child(uid, hidden, namespaces):
+def _child(uid, hidden, namespaces, *, extra_mounts=()):
     if Path('/fixture/marker').read_bytes() != MARKER or not _readonly('/fixture'):
         raise ValueError('not a read-only generated fixture')
     for key, cap in LIMITS:
@@ -126,7 +126,7 @@ def _child(uid, hidden, namespaces):
                   environment_clean=set(os.environ)<= {'PATH','LC_ALL','PWD'},
                   loopback_only=devices=={'lo'},
                   limits=all(resource.getrlimit(k)==(v,v) for k,v in LIMITS),
-                  mount_tree=_child_mounts())
+                  mount_tree=_child_mounts(extra_mounts))
     print(json.dumps(result,sort_keys=True))
     return 0 if all(result.values()) else 2
 
