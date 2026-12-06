@@ -2,6 +2,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from datetime import datetime
 import shutil
+import os
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,14 @@ from retrospective_production_inspection import _bound, inspect_original
 
 class ProductionTests(unittest.TestCase):
     def setUp(self):
+        # Generated fixtures must satisfy custody regardless of caller umask.
+        previous = os.umask(0o077)
+        try:
+            self._build_fixture()
+        finally:
+            os.umask(previous)
+
+    def _build_fixture(self):
         t=TemporaryDirectory(); self.addCleanup(t.cleanup)
         self.base=Path(t.name); root,self.expected,self.pins=build(self.base)
         self.app=self.base/'app'; self.app.mkdir(); data=self.app/'data'; data.mkdir()

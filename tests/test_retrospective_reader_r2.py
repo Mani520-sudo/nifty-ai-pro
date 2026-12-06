@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from fractions import Fraction
 import json
 import math
+import os
 import sqlite3
 import subprocess
 import unittest
@@ -68,6 +69,20 @@ class ReaderR2Tests(unittest.TestCase):
         with patch('retrospective_production_inspection._inspect_month',side_effect=AssertionError('parsed')):
             with self.assertRaisesRegex(ValueError,'charge/time mismatch'):
                 self.fixture.run_bound()
+
+    def test_fixture_custody_under_group_writable_umask(self):
+        fixture=fixtures.ProductionTests()
+        self.addCleanup(fixture.doCleanups)
+        previous=os.umask(0o002)
+        try:
+            fixture.setUp()
+            # setUp must restore the caller's umask, even while fixing fixture modes.
+            self.assertEqual(os.umask(0o002),0o002)
+            result=fixture.run_bound()
+            self.assertEqual(result['verified_receipts'],68)
+            self.assertEqual(result['complete_consistent_sessions'],34)
+        finally:
+            os.umask(previous)
 
     def test_declared_type_token_boundary(self):
         self.assertNotEqual(_tokens('INTEGER'),_tokens('I NTEGER'))
