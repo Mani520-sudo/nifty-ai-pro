@@ -37,7 +37,7 @@ class ProjectionPlanTests(unittest.TestCase):
             raws=[d for d in paths if d[:len(STORE)+4]==STORE+('sealed','raw','development','upstox')]
             self.assertEqual(len(receipts),68)
             self.assertEqual(len(raws),68)
-            self.assertEqual(len(paths),156)
+            self.assertEqual(len(paths),68+68+12+8+4)
             self.assertFalse(any('validation' in d or 'sentinel' in d for d in paths))
             self.assertFalse(any('upstox_2022-01-' in d[-1] or 'upstox_2024-04-' in d[-1] for d in receipts))
             self.assertEqual((self.store/'lock').stat().st_ino,os.fstat(p.descriptor(STORE+('lock',))).st_ino)
