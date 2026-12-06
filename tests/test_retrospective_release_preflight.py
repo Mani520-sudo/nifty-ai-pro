@@ -4,6 +4,8 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from contextlib import contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import retrospective_release_preflight as p
@@ -18,6 +20,27 @@ class GateTests(unittest.TestCase):
     def test_wrong_uid(self):
         with patch.object(p,'RELEASE_MANIFEST_SHA256','a'*64), patch.object(p.os,'getuid',return_value=0), patch.object(p,'_verify',side_effect=AssertionError('opened')):
             with self.assertRaises(PermissionError): p.verify_installed()
+
+    def test_scan_stops_on_first_unexpected(self):
+        @contextmanager
+        def scan(_):
+            def entries():
+                yield SimpleNamespace(name='unexpected')
+                raise AssertionError('scanned past first unexpected entry')
+            yield entries()
+        with patch.object(p.os,'scandir',scan), self.assertRaisesRegex(ValueError,'entries mismatch'):
+            p._check_entries(0,{'allowed'})
+
+    def test_scan_duplicate_missing_and_exact(self):
+        for names,valid in ((['a','b'],True),(['a'],False),(['a','a'],False),(['a','b','c'],False)):
+            @contextmanager
+            def scan(_):
+                yield (SimpleNamespace(name=n) for n in names)
+            with self.subTest(names=names), patch.object(p.os,'scandir',scan):
+                if valid: p._check_entries(0,{'a','b'})
+                else:
+                    with self.assertRaisesRegex(ValueError,'entries mismatch'):
+                        p._check_entries(0,{'a','b'})
 
     def test_untrusted_ancestry(self):
         with TemporaryDirectory() as t:

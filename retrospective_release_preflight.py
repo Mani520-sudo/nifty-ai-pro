@@ -66,6 +66,19 @@ def _read(fd,name):
     finally: os.close(f)
 
 
+def _check_entries(fd, expected):
+    """Reject unexpected entries without materializing an unbounded listing."""
+    seen=set()
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            name=entry.name
+            if name not in expected or name in seen or len(seen)>=len(expected):
+                raise ValueError('release entries mismatch')
+            seen.add(name)
+    if seen!=expected:
+        raise ValueError('release entries mismatch')
+
+
 def _verify(root, manifest_sha256):
     """Private generated-test API; returns verified code bytes, never executes them."""
     if not _hex(manifest_sha256): raise ValueError('release manifest pin required')
@@ -80,7 +93,7 @@ def _verify(root, manifest_sha256):
             os.close(fd); fd=child
             if not _trusted_dir(os.fstat(fd)): raise ValueError('untrusted release ancestry')
         expected=FILES|{MANIFEST}
-        if set(os.listdir(fd))!=expected: raise ValueError('release entries mismatch')
+        _check_entries(fd,expected)
         raw=_read(fd,MANIFEST)
         if sha256(raw).hexdigest()!=manifest_sha256: raise ValueError('release manifest mismatch')
         doc=json.loads(raw.decode('ascii'),object_pairs_hook=_unique)
@@ -93,7 +106,8 @@ def _verify(root, manifest_sha256):
             data=_read(fd,name)
             if sha256(data).hexdigest()!=want: raise ValueError('release digest mismatch')
             verified[name]=data
-        if set(os.listdir(fd))!=expected or _read(fd,MANIFEST)!=raw:
+        _check_entries(fd,expected)
+        if _read(fd,MANIFEST)!=raw:
             raise ValueError('release changed')
         return verified
     finally: os.close(fd)

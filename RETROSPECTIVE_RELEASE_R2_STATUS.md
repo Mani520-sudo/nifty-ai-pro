@@ -1,0 +1,7 @@
+# Trusted release preflight R2 and evaluator metadata
+
+Operator-reported Mint metadata: dedicated evaluator UID 997, GID 986, no other groups in the supplied id output. Existing warehouse-app, data and warehouse-v1 each UID 997, mode 0700, directory. Python 3.12.3, Bubblewrap 0.9.0. The command only requested metadata and versions, not market contents. No permission change indicated for these three directories. This does not establish ancestor trust, reference root, runtime binary/dependency identity, evaluator-specific namespace behavior or local original integrity.
+
+PR #35 finding (https://github.com/Mani520-sudo/nifty-ai-pro/pull/35#issuecomment-7461527024): unbounded directory listing. R2 replaces both lists with a bounded scandir that rejects first unexpected or duplicate name and requires exact expected set. No change to production gates. Actual local execution on CPython 3.13.5, container UID 0: 10/10 tests passed in 0.009 seconds, including first-unexpected early stop, duplicate, missing and extra names. Source reconstructed from exact verified prior Git blobs; revised module blob 115290cfba84924eb12d5e0c6ad6f0f2a1ca6141, test blob d2148feedc916201d74020fd87f2544b148a514c. Root-owned generated fixtures only, no evaluator installation or execution. Pending Qodo re-review and independent review.
+
+Existing references require separate verified staging within appropriate custody; no permission weakening. No original data access, rights declaration, acquisition or fitting authorized. No incremental expenditure.
