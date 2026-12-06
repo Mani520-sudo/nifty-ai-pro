@@ -19,7 +19,7 @@ BLOBS = {
     'retrospective_production_inspection.py':'f71efbc04f3568f741294b3a73381bd582fc51ef',
     'retrospective_journal.py':'6bab9cb4798d90be93600f6af1a71917c38d91f3',
     'retrospective_launcher.py':'158f62c367063f039c6dd7c37c8c40380b9f8264',
-    'retrospective_sandbox_probe.py':'0753f53138f3f41fdb34895a70c1264e822683f0',
+    'retrospective_sandbox_probe.py':'bebef8496c608222a89fe5af5892c9f8ad44cd3c',
     'tests/test_retrospective_full_inspection.py':'f41b7646c4279285e8ae1731c933e8ac3b48bba8',
 }
 EXPECTED = dict(verified_receipts=68,indexed_receipts=120,engine_matches=12,
