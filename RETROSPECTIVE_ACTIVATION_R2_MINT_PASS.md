@@ -1,0 +1,8 @@
+# Activation R2 — Mint regression PASS
+
+Evidence class: OPERATOR_REPORTED_GENERATED_FIXTURE_ONLY. Date: 2026-12-07 IST.
+Command target: ee57aae9367f0d030f05bb6eea4746727b7f1706. Operator supplied unittest tail: 9 tests ran in 0.023 seconds, OK, no skips reported. The revised activation gate tests include the root-controlled owner statement directory and file custody checks. These are generated and mocked checks, not an actual privileged installation or proof of account-holder identity.
+
+Qodo PR #37 marks its tracked evaluator-writable owner statement finding resolved at ee57aae9367f0d030f05bb6eea4746727b7f1706: https://github.com/Mani520-sudo/nifty-ai-pro/pull/37#issuecomment-7462856543 . A further review notification was present, so do not infer comprehensive approval. The reader's full-size PASS (314568 artificial candles, 703 sessions) was supplied for the immediately preceding baseline e66a22f3f6414a18358c90559de5b285688c0802. R2 changed the external bootstrap and activation tests, not the ten-module reader release inventory.
+
+Consolidated independent review should use the exact source specified in prompts/RETROSPECTIVE_CONSOLIDATED_REVIEW_R3.md at ee57aae9367f0d030f05bb6eea4746727b7f1706, together with this evidence record. No need to repeat the prior successful Mint workload merely because this record was added. Both production activation pins remain unset. Trusted installation, evaluator-specific generated execution, independent approval, local truthful rights statement and explicit authorization are still required. No original market data access, fitting, validation, additional acquisition or incremental spending authorized.
