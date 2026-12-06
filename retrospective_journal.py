@@ -99,10 +99,10 @@ def _inspect(raw, *, seconds=2.0, steps=2000000):
 
 
 def _capture_worker(argv, raw, *, timeout=8, cap=MAX_OUTPUT):
-    """Fixed-worker transport; drain stdout while feeding bounded stdin."""
+    """Fixed worker, bounded stdin/stdout, reject stderr without /dev/null."""
     deadline = time.monotonic() + timeout
     p = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.DEVNULL, close_fds=True,
+                         stderr=subprocess.PIPE, close_fds=True,
                          env={'PATH':'/usr/bin:/bin','LC_ALL':'C'})
     try:
         out = bytearray()
@@ -110,6 +110,8 @@ def _capture_worker(argv, raw, *, timeout=8, cap=MAX_OUTPUT):
         with closing(selectors.DefaultSelector()) as sel:
             os.set_blocking(p.stdin.fileno(), False)
             os.set_blocking(p.stdout.fileno(), False)
+            os.set_blocking(p.stderr.fileno(), False)
+            sel.register(p.stderr, selectors.EVENT_READ)
             sel.register(p.stdin, selectors.EVENT_WRITE)
             sel.register(p.stdout, selectors.EVENT_READ)
             while sel.get_map():
@@ -127,6 +129,15 @@ def _capture_worker(argv, raw, *, timeout=8, cap=MAX_OUTPUT):
                         if pos == len(raw):
                             sel.unregister(p.stdin)
                             p.stdin.close()
+                    elif key.fileobj is p.stderr:
+                        try:
+                            unexpected = os.read(key.fd, 1)
+                        except BlockingIOError:
+                            continue
+                        if unexpected:
+                            raise ValueError('unexpected journal worker stderr')
+                        sel.unregister(p.stderr)
+                        p.stderr.close()
                     else:
                         try:
                             chunk = os.read(key.fd, min(65536, cap+1-len(out)))
@@ -150,6 +161,7 @@ def _capture_worker(argv, raw, *, timeout=8, cap=MAX_OUTPUT):
             p.kill()
         p.stdin.close()
         p.stdout.close()
+        p.stderr.close()
         p.wait()
 
 
