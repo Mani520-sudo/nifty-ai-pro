@@ -1,0 +1,10 @@
+# Synthetic price adapter increment
+
+Candidate only. Local CPython 3.13.5: 27/27 standalone tests passed in 4.492 seconds (9 clock, 7 coverage, 11 price). Both new files compiled. Earlier six local source/test blobs matched the pinned parent. Not Mint, not the complete locked suite, not independent review.
+
+Price fixture input is generated start-labelled UTC and four bounded ASCII decimal strings (16 integral and 12 fractional digits maximum). This is a deliberately restricted test wire format, not actual Upstox JSON or a representation decision for real prices. Preserve exact Decimal values and original text; no float conversion, rounding, rescaling, inferred units or source-quality certification. Validate scope, registration, calendar, manifest and payload identities before parsing; reject protected months, malformed rows, invalid timestamps, duplicate/order errors, nonpositive or incoherent OHLC, injected release fields and oversized input. Derive native close, separately named hypothetical first-use and local contiguous-run/slot numbers; reset on gaps and window boundaries. Record all scheduled windows within a supplied month, including empty windows, without synthesizing bars. Whole-study price coverage, real receipt-to-row authentication, source-internal quality criteria, durable run ledger, price representation for model features, predictor/label integration and actual archive admission are unimplemented. Do not mistake caller-supplied fixture digests for authenticated evidence.
+
+Local tested Git blobs: retrospective_prices.py 6b764322da4e093fe4cd430605fb9000c23de96e; tests/test_retrospective_prices.py 176e61f674a5cfdbdec87ba3b2e0c7012c299e6f.
+Local SHA-256: source fdaee75b297d76a3b9182a0e48017816bd3c001b9164ff31374a94b339939c46; tests 911fe48f10940754b29b26fe74bdd0a2c6272b7fee61f4b100055c2b70298db7.
+
+Independent retention/use decision and actual historical release evidence remain unresolved. No real data read, new acquisition, training, validation, sealed evaluation or trading. Zero incremental spending. Frozen architecture and approved research branch unchanged.
