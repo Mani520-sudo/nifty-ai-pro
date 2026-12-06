@@ -19,8 +19,9 @@ RELEASE_ROOT = Path('/opt/nifty-ai-pro/retrospective-release')
 RELEASE_MANIFEST_SHA256 = None
 ACTIVATION_SHA256 = None
 APPROVAL_ROOT = Path('/opt/nifty-ai-pro/retrospective-approval')
-ATTESTATION_ROOT = Path('/var/lib/nifty-evaluator/retrospective-authorization')
+ATTESTATION_ROOT = Path('/opt/nifty-ai-pro/retrospective-authorization')
 EVALUATOR_UID = 997
+EVALUATOR_GID = 986
 PLAN_SHA256 = '3342b5d4fed3e08187ec867e5587ca6a3d80f53b278554a8c451ae7bebe5b8da'
 GOVERNANCE_BLOB = '7d4c629e8bd528fe48b9ce10d772c842e697dfb3'
 # Reported Mint binary identities; not an independent dependency-closure review.
@@ -48,7 +49,7 @@ def _hex(v):
 
 
 def _identity(s):
-    return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_nlink,s.st_size,
+    return (s.st_dev,s.st_ino,s.st_mode,s.st_uid,s.st_gid,s.st_nlink,s.st_size,
             s.st_mtime_ns,s.st_ctime_ns)
 
 
@@ -64,12 +65,13 @@ def _unique(pairs):
     return out
 
 
-def _read(fd,name,*,owner=0,private=False):
+def _read(fd,name,*,owner=0,group=None,mode=None):
     f=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK,dir_fd=fd)
     try:
         s=os.fstat(f)
         if (not stat.S_ISREG(s.st_mode) or s.st_uid!=owner or s.st_nlink!=1
-                or s.st_mode&0o7022 or (private and stat.S_IMODE(s.st_mode)!=0o600)
+                or s.st_mode&0o7022 or (group is not None and s.st_gid!=group)
+                or (mode is not None and stat.S_IMODE(s.st_mode)!=mode)
                 or not 0<s.st_size<=CAP):
             raise ValueError('untrusted release file')
         raw=bytearray()
@@ -239,6 +241,28 @@ def _binary_digest(path):
     finally: os.close(fd)
 
 
+def _owner_statement(review_pin):
+    """Read only an administrator-provisioned statement, never evaluator-written.
+
+    The root administrator must install the account holder's actual explicit
+    authorization. This is documentary custody, not cryptographic proof of
+    the person's identity. Root and stable non-writable ancestry are trusted.
+    """
+    fd=_open_directory(ATTESTATION_ROOT,owner=0)
+    try:
+        st=os.fstat(fd)
+        if (not _trusted_dir(st) or st.st_gid!=EVALUATOR_GID
+                or stat.S_IMODE(st.st_mode)!=0o750):
+            raise PermissionError('owner statement directory custody mismatch')
+        _check_entries(fd,{'owner.json'})
+        raw=_read(fd,'owner.json',owner=0,group=EVALUATOR_GID,mode=0o440)
+        _attestation(raw,review_pin,datetime.now(timezone.utc))
+        _check_entries(fd,{'owner.json'})
+        if _read(fd,'owner.json',owner=0,group=EVALUATOR_GID,mode=0o440)!=raw:
+            raise PermissionError('owner statement changed')
+    finally: os.close(fd)
+
+
 def _authorize():
     # All static pins must have been independently reviewed and installed.
     # Fail before opening even approval files when disabled.
@@ -262,13 +286,7 @@ def _authorize():
         if _read(fd,'approval.json')!=raw or _read(fd,'review.md')!=review:
             raise PermissionError('approval changed')
     finally: os.close(fd)
-    fd=_open_directory(ATTESTATION_ROOT,owner=EVALUATOR_UID)
-    try:
-        _check_entries(fd,{'owner.json'})
-        _attestation(_read(fd,'owner.json',owner=EVALUATOR_UID,private=True),
-            review_pin,datetime.now(timezone.utc))
-        _check_entries(fd,{'owner.json'})
-    finally: os.close(fd)
+    _owner_statement(review_pin)
     # Runtime dependencies are an explicit reviewed OS trust assumption, not
     # inferred from the two executable hashes. Package changes require review.
     if any(_binary_digest(path)!=want for path,want in RUNTIME.items()):

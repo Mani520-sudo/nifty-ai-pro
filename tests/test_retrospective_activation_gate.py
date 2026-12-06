@@ -2,6 +2,10 @@
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
+import os
+import stat
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -74,6 +78,46 @@ class ActivationTests(unittest.TestCase):
         with self.pins():
             raw=enc(self.owner)[:-1]+b',"own_account":true}'
             with self.assertRaises(ValueError): p._attestation(raw,self.review_pin,self.now)
+
+    def test_owner_file_requires_root_and_exact_readonly_group(self):
+        with TemporaryDirectory() as tmp:
+            file=Path(tmp)/'owner.json'
+            file.write_bytes(enc(self.owner))
+            fd=os.open(tmp,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                for uid,gid,mode in ((997,986,0o440),(0,986,0o660),(0,1,0o440),(0,986,0o444)):
+                    st=SimpleNamespace(st_mode=stat.S_IFREG|mode,st_uid=uid,
+                        st_gid=gid,st_nlink=1,st_size=1)
+                    with self.subTest(uid=uid,gid=gid,mode=mode), patch.object(
+                            p.os,'fstat',return_value=st),patch.object(p.os,'read',
+                            side_effect=AssertionError('read before custody check')):
+                        with self.assertRaises(ValueError):
+                            p._read(fd,'owner.json',owner=0,group=986,mode=0o440)
+            finally: os.close(fd)
+
+    def test_owner_directory_requires_root_custody(self):
+        for uid,gid,mode in ((997,986,0o750),(0,986,0o770),(0,1,0o750),(0,986,0o755)):
+            st=SimpleNamespace(st_mode=stat.S_IFDIR|mode,st_uid=uid,st_gid=gid)
+            with self.subTest(uid=uid,gid=gid,mode=mode),patch.object(
+                    p,'_open_directory',return_value=123) as opened,patch.object(
+                    p.os,'fstat',return_value=st),patch.object(p.os,'close'),patch.object(
+                    p,'_read',side_effect=AssertionError('read before directory check')):
+                with self.assertRaises(PermissionError): p._owner_statement(self.review_pin)
+                opened.assert_called_once_with(p.ATTESTATION_ROOT,owner=0)
+
+    def test_owner_statement_reads_only_root_controlled_copy(self):
+        st=SimpleNamespace(st_mode=stat.S_IFDIR|0o750,st_uid=0,st_gid=986)
+        raw=enc(self.owner)
+        with patch.object(p,'_open_directory',return_value=123),patch.object(
+                p.os,'fstat',return_value=st),patch.object(p.os,'close'),patch.object(
+                p,'_check_entries'),patch.object(p,'_read',return_value=raw) as read,patch.object(
+                p,'_attestation') as attest:
+            p._owner_statement(self.review_pin)
+            self.assertEqual(read.call_count,2)
+            for call in read.call_args_list:
+                self.assertEqual(call.args,(123,'owner.json'))
+                self.assertEqual(call.kwargs,dict(owner=0,group=986,mode=0o440))
+            self.assertEqual(attest.call_args.args[:2],(raw,self.review_pin))
 
     def test_dispatch_cannot_bypass_authorization(self):
         flags=SimpleNamespace(isolated=1,no_site=1,dont_write_bytecode=1)
