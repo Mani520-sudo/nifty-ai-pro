@@ -63,6 +63,25 @@ def _snapshot(root):
 
 
 def _generated(root):
+    # Single-threaded fixture builder: scope the process umask and restore it.
+    old=os.umask(0o077)
+    try:
+        _build_generated(root)
+    finally:
+        os.umask(old)
+    _private_generated(root/'generated')
+
+
+def _private_generated(root):
+    # Fail before launching if a generated fixture would violate custody.
+    for p in (root,*root.rglob('*')):
+        st=p.lstat()
+        if (st.st_uid!=os.geteuid() or st.st_mode&0o077
+                or not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode))):
+            raise ValueError('generated fixture custody mismatch')
+
+
+def _build_generated(root):
     from test_retrospective_full_inspection import build
     from contextlib import closing
     base=root/'generated'; base.mkdir(mode=0o700)
@@ -117,7 +136,19 @@ def run():
         raise ValueError('isolated interpreter required')
     source=Path(__file__).resolve().parent
     code=_pinned(source)
-    _imports(source)
+    # Import only from the disposable copy of the already verified bytes.
+    # Never import the mutable original checkout after verifying its files.
+    with tempfile.TemporaryDirectory(prefix='nifty-reader-rehearsal-') as t:
+        parent=Path(t)
+        fixture=parent/'fixture'; fixture.mkdir(mode=0o700)
+        for name,raw in code.items():
+            p=fixture/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(raw)
+        _pinned(fixture)
+        _imports(fixture)
+        return _run_staged(parent,fixture)
+
+
+def _run_staged(parent,fixture):
     import retrospective_sandbox_probe as probe
     from retrospective_launcher import _bounded_fixture_command, _unique
     for p in (probe.BWRAP,probe.PYTHON):
@@ -133,37 +164,32 @@ def run():
             links.append((name,target[1:]))
         elif os.path.isdir(name):
             links.append((name,None))
-    with tempfile.TemporaryDirectory(prefix='nifty-reader-rehearsal-') as t:
-        parent=Path(t)
-        fixture=parent/'fixture'; fixture.mkdir(mode=0o700)
-        hidden=parent/'not-mounted'; hidden.write_bytes(probe.MARKER)
-        (fixture/'marker').write_bytes(probe.MARKER)
-        for name,raw in code.items():
-            p=fixture/name; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(raw)
-        (fixture/'retrospective_fixture_launch.py').write_bytes(Path(__file__).read_bytes())
-        _generated(fixture)
-        before=_snapshot(fixture)
-        ns=tuple(os.readlink('/proc/self/ns/'+n) for n in probe.NAMESPACES)
-        sources={str(fixture),str(fixture.resolve()),probe.PYTHON,
-                 os.path.realpath(probe.PYTHON),'/usr/lib'}
-        for name,target in links:
-            sources.update((name,os.path.realpath(name)))
-            if target: sources.add('/'+target)
-        probe._host_mount_guard(probe._mountinfo(),sources)
-        cmd=probe._argv(fixture,hidden,ns,os.getuid(),links)
-        cmd[cmd.index('/fixture/probe.py')]='/fixture/retrospective_fixture_launch.py'
-        raw=_bounded_fixture_command(cmd,seconds=30)
-        result=json.loads(raw.decode('ascii'),object_pairs_hook=_unique)
-        if type(result) is not dict or set(result)!={'checks','report'}:
-            raise ValueError('unexpected child result')
-        probe._validate(json.dumps(result['checks']).encode('ascii'))
-        _exact_report(result['report'])
-        if _snapshot(fixture)!=before or hidden.read_bytes()!=probe.MARKER:
-            raise ValueError('fixture changed')
-        return dict(status='PASS',evidence='FULL_GENERATED_READER_ONLY',
-                    namespace_checks=len(result['checks']),fixture_sessions=34,
-                    fixture_files_unchanged=True,real_inspection_authorized=False,
-                    real_training_authorized=False)
+    hidden=parent/'not-mounted'; hidden.write_bytes(probe.MARKER)
+    (fixture/'marker').write_bytes(probe.MARKER)
+    (fixture/'retrospective_fixture_launch.py').write_bytes(Path(__file__).read_bytes())
+    _generated(fixture)
+    before=_snapshot(fixture)
+    ns=tuple(os.readlink('/proc/self/ns/'+n) for n in probe.NAMESPACES)
+    sources={str(fixture),str(fixture.resolve()),probe.PYTHON,
+             os.path.realpath(probe.PYTHON),'/usr/lib'}
+    for name,target in links:
+        sources.update((name,os.path.realpath(name)))
+        if target: sources.add('/'+target)
+    probe._host_mount_guard(probe._mountinfo(),sources)
+    cmd=probe._argv(fixture,hidden,ns,os.getuid(),links)
+    cmd[cmd.index('/fixture/probe.py')]='/fixture/retrospective_fixture_launch.py'
+    raw=_bounded_fixture_command(cmd,seconds=30)
+    result=json.loads(raw.decode('ascii'),object_pairs_hook=_unique)
+    if type(result) is not dict or set(result)!={'checks','report'}:
+        raise ValueError('unexpected child result')
+    probe._validate(json.dumps(result['checks']).encode('ascii'))
+    _exact_report(result['report'])
+    if _snapshot(fixture)!=before or hidden.read_bytes()!=probe.MARKER:
+        raise ValueError('fixture changed')
+    return dict(status='PASS',evidence='FULL_GENERATED_READER_ONLY',
+                namespace_checks=len(result['checks']),fixture_sessions=34,
+                fixture_files_unchanged=True,real_inspection_authorized=False,
+                real_training_authorized=False)
 
 
 if __name__=='__main__':
@@ -175,5 +201,9 @@ if __name__=='__main__':
         else:
             raise ValueError('unsupported arguments')
     except (OSError,ValueError,RuntimeError,sqlite3.Error,KeyError):
+        # This CLI has no private inputs; expose diagnostics for generated
+        # fixtures only. Production wrappers must not emit raw tracebacks.
+        import traceback
+        traceback.print_exc()
         print(json.dumps(dict(status='BLOCKED',reason='FIXTURE_REHEARSAL_FAILED')))
         sys.exit(2)
