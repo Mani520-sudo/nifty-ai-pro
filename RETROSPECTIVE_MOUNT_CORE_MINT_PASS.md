@@ -1,0 +1,8 @@
+# Shared selective reader core — Mint PASS
+
+Evidence class: OPERATOR_REPORTED_GENERATED_FIXTURE_ONLY. Date: 2026-12-06.
+After the prescribed command targeting b83484a9fd733686ad15e0f356aa37d6fcda45e6, the operator supplied output: 9 tests ran in 2.421 seconds, OK (4 mount-core tests and 5 projection-plan tests). The full-size shared-core rehearsal reported candles=314568, sessions=703, evidence=SHARED_CORE_GENERATED_ONLY, source_files_unchanged=true, status=PASS, real_inspection_authorized=false, real_training_authorized=false.
+
+This is operator-reported execution of the new shared core on fresh generated inputs, not independent observation, actual original-store access, evaluator-specific installation evidence, or real model fitting. The generated reader uses the production aggregate validator and exact artificial oracle. Earlier full-size resource metrics are from the prior candidate and must not be attributed to this run. Stable source pathnames with held descriptors, shared lock, trusted ancestors and cooperating writers remain assumptions; no hostile same-UID or privileged race guarantee.
+
+PR #36 summary is available but completed code-review verdict was not available when checked. Remaining work: exact release bundle including shared core, trusted bootstrap/installation and runtime dependency closure, reviewed reference provisioning, private review/rights gate and target evaluator generated execution. Consolidated independent review of the exact candidate and separate activation authorization remain outstanding. No original data access, acquisition, training or incremental expenditure authorized.

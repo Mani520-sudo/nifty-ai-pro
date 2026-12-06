@@ -5,10 +5,12 @@ A root-owned deployment and independent release decision are still required.
 """
 from hashlib import sha256
 import json
+import importlib
 import os
 from pathlib import Path
 import re
 import stat
+import sys
 
 # Bootstrap lives outside the hashed bundle; avoid a circular self-pin.
 BOOTSTRAP = Path('/opt/nifty-ai-pro/retrospective-bootstrap.py')
@@ -21,6 +23,7 @@ FILES = frozenset({
     'retrospective_production_inspection.py', 'retrospective_journal.py',
     'retrospective_launcher.py', 'retrospective_projection.py',
     'retrospective_projection_plan.py', 'retrospective_sandbox_probe.py',
+    'retrospective_mount_core.py',
 })
 MANIFEST = 'release-manifest.json'
 CAP = 128 * 1024
@@ -121,6 +124,52 @@ def verify_installed():
     if os.getuid()!=EVALUATOR_UID or os.geteuid()!=EVALUATOR_UID:
         raise PermissionError('fixed evaluator identity required')
     return _verify(RELEASE_ROOT,RELEASE_MANIFEST_SHA256)
+
+ 
+def manifest_for_code(code):
+    """Prepare a deterministic public manifest; does not confer release trust."""
+    if type(code) is not dict or set(code)!=FILES or any(
+            type(v) is not bytes or not 0<len(v)<=CAP for v in code.values()):
+        raise ValueError('exact code inventory required')
+    return json.dumps({'schema':'nifty-release-v1',
+        'files':{name:sha256(data).hexdigest() for name,data in code.items()}},
+        sort_keys=True,separators=(',',':')).encode('ascii')
+
+
+def _fixed_candidate():
+    """Private dispatch candidate, not an authorization interface.
+
+    Called only after separately implemented local acceptance and rights
+    checks. Public launch_original remains disabled. No caller-supplied
+    code, path, manifest pin or report. Trusted root administrator, stable
+    root-owned release directory and isolated interpreter assumed.
+    """
+    if not (sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode):
+        raise PermissionError('isolated interpreter required')
+    code=verify_installed()  # root-owned manifest and all executable bytes
+    if type(code) is not dict or set(code)!=FILES:
+        raise ValueError('verified release inventory mismatch')
+    names={Path(name).stem for name in FILES}
+    if names.intersection(sys.modules):
+        raise PermissionError('release modules already imported')
+    # The installed release is root-owned and verified before imports.
+    # No importing executable code from a mutable research checkout.
+    original_path=list(sys.path)
+    sys.path.insert(0,str(RELEASE_ROOT))
+    try:
+        core=importlib.import_module('retrospective_mount_core')
+        if core.CODE!=FILES:
+            raise ValueError('verified core inventory mismatch')
+        for name in names.intersection(sys.modules):
+            mod=sys.modules[name]
+            if getattr(mod,'__file__',None)!=str(RELEASE_ROOT/(name+'.py')):
+                raise PermissionError('unexpected release module origin')
+        from retrospective_production_inspection import APP,FINGERPRINT,PINS,CHARGED_BYTES
+        return core._run_projection(APP,Path('/var/lib/nifty-evaluator/retrospective-references'),
+            expected=FINGERPRINT,pins=PINS,charged=CHARGED_BYTES,
+            reference_children=15,code=code)
+    finally:
+        sys.path[:]=original_path
 
 
 def launch_original():

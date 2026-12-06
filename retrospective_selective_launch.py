@@ -23,7 +23,7 @@ BLOBS = {
     'retrospective_fixture_launch.py':'dddcc48e04b68062848d7b4c59143be9381a0781',
     'retrospective_fullsize_fixture.py':'bfef8a5b4e30dd562f3e33d29947b5d9c752556c',
     'retrospective_projection.py':'ffb5a6e42e0a2c6c1b83ef9dad491ce59bc65a80',
-    'retrospective_projection_plan.py':'28282689fc749980a3e440d4e35f97598be0800c',
+    'retrospective_projection_plan.py':'25e224b901568e045e90ca649824c4cfa6171a6f',
     'tests/test_retrospective_full_inspection.py':'f41b7646c4279285e8ae1731c933e8ac3b48bba8',
 }
 COUNT = 160

@@ -28,7 +28,14 @@ def _fixture_plan(base, *, expected, pins, charged):
     base=Path(base)
     if not base.is_absolute() or base.name!='generated':
         raise ValueError('generated fixture layout required')
-    app=base/'app'; data=app/'data'; root=data/'warehouse-v1'; refs=base/'references'
+    with _plan(base/'app',base/'references',expected=expected,pins=pins,charged=charged) as selected:
+        yield selected
+
+
+@contextmanager
+def _plan(app, refs, *, expected, pins, charged):
+    """Shared private kernel. Caller must establish authorization and stable roots."""
+    app=Path(app); refs=Path(refs); data=app/'data'; root=data/'warehouse-v1'
     if set(pins)!=set(MANIFESTS+REPORTS) or not all(_hex(v) for v in pins.values()):
         raise ValueError('reference pins mismatch')
     with ExitStack() as stack:

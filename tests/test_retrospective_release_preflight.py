@@ -17,6 +17,23 @@ class GateTests(unittest.TestCase):
             with self.assertRaises(PermissionError): p.verify_installed()
             with self.assertRaises(PermissionError): p.launch_original()
 
+    def test_fixed_dispatch_rejects_before_import(self):
+        flags=SimpleNamespace(isolated=1,no_site=1,dont_write_bytecode=1)
+        with patch.object(p.sys,'flags',flags), patch.object(p,'verify_installed',
+                side_effect=PermissionError('no verified release')), patch.object(
+                p.importlib,'import_module',side_effect=AssertionError('imported')):
+            with self.assertRaises(PermissionError): p._fixed_candidate()
+        with self.assertRaises(TypeError): p._fixed_candidate({})
+
+    def test_manifest_generation_exact_and_deterministic(self):
+        data={name:b'# generated placeholder' for name in p.FILES}
+        a=p.manifest_for_code(data)
+        self.assertEqual(a,p.manifest_for_code(dict(reversed(list(data.items())))))
+        self.assertEqual(set(json.loads(a)['files']),p.FILES)
+        self.assertIn('retrospective_mount_core.py',json.loads(a)['files'])
+        data.pop('retrospective_mount_core.py')
+        with self.assertRaises(ValueError): p.manifest_for_code(data)
+
     def test_wrong_uid(self):
         with patch.object(p,'RELEASE_MANIFEST_SHA256','a'*64), patch.object(p.os,'getuid',return_value=0), patch.object(p,'_verify',side_effect=AssertionError('opened')):
             with self.assertRaises(PermissionError): p.verify_installed()
