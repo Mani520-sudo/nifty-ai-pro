@@ -39,6 +39,24 @@ class LauncherTests(unittest.TestCase):
         for k,v in [('full_scheduled_sessions',744),('missing_1m',1),('complete_consistent_sessions',702),('different_5m',1),('compared_5m',52429)]:
             d=report(); d[k]=v
             with self.assertRaises(ValueError): validate_report(enc(d))
+    def test_complete_sessions_require_all_comparisons(self):
+        d=report(); d['compared_5m']=703
+        with self.assertRaisesRegex(ValueError,'complete session count'): validate_report(enc(d))
+    def test_complete_sessions_cannot_have_missing_slots(self):
+        for n in (1,5):
+            with self.subTest(resolution=n):
+                d=report(); d[f'missing_{n}m']=1; d[f'observed_{n}m']-=1
+                with self.assertRaisesRegex(ValueError,'complete session count'): validate_report(enc(d))
+    def test_complete_sessions_allow_rollup_disagreements(self):
+        d=report(); d.update(complete_consistent_sessions=702,rollup_disagreement_sessions=1,different_5m=1)
+        self.assertEqual(validate_report(enc(d)),d)
+    def test_complete_sessions_allow_closed_day_candles(self):
+        d=report(); d.update(closed_days_with_candles=1,unexpected_1m=1,observed_1m=262141)
+        self.assertEqual(validate_report(enc(d)),d)
+    def test_incomplete_session_allows_missing_and_fewer_comparisons(self):
+        d=report(); d.update(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                             missing_1m=1,observed_1m=262139,compared_5m=52353)
+        self.assertEqual(validate_report(enc(d)),d)
     def test_actual_process_success(self):
         self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
     def test_actual_output_overflow(self):

@@ -119,6 +119,12 @@ def validate_report(raw):
         raise ValueError('comparison count mismatch')
     if report['compared_5m']<report['complete_consistent_sessions']+report['rollup_disagreement_sessions'] or bool(report['different_5m'])!=bool(report['rollup_disagreement_sessions']):
         raise ValueError('comparison flag mismatch')
+    # Complete scheduled sessions have no missing slots and compare every 5m slot.
+    # Unexpected candles on closed days remain separately accounted for.
+    if report['incomplete_or_unexpected_sessions']==0 and (
+            report['missing_1m'] or report['missing_5m'] or
+            report['compared_5m']!=report['scheduled_5m']):
+        raise ValueError('complete session count mismatch')
     return report
 
 
