@@ -183,7 +183,117 @@ def inspect_fixture_month(*, fixture_id, registration, expected_registration_sha
                 lifetime_accounting_authenticated=False,real_training_authorized=False)
 
 
-def _inspect_month(*, registration, expected_registration_sha256, year, month, receipt_index, objects):
+def _empty_month_report():
+    return {'scheduled_sessions':0,'complete_consistent_sessions':0,'incomplete_or_unexpected_sessions':0,
+            'rollup_disagreement_sessions':0,'closed_days_with_candles':0,
+            'scheduled_1m':0,'scheduled_5m':0,'observed_1m':0,'observed_5m':0,
+            'missing_1m':0,'missing_5m':0,'unexpected_1m':0,'unexpected_5m':0,
+            'compared_5m':0,'different_5m':0}
+
+
+def _fold_month_records(a,b,records,sizes):
+    """Private, bounded date records; derive classifications, never trust labels."""
+    days={a+timedelta(days=i) for i in range((b-a).days+1)}
+    if ((a,b)!=_month(a.year,a.month) or type(records) is not dict
+            or set(records)!=days or type(sizes) is not tuple or len(sizes)!=2
+            or any(type(x) is not int or not 0<=x<=12000 for x in sizes)):
+        raise ValueError('private month coverage mismatch')
+    out=_empty_month_report()
+    for row in records.values():
+        if type(row) is not tuple or len(row)!=10 or any(type(x) is not int or x<0 for x in row):
+            raise ValueError('private session record mismatch')
+        s1,o1,m1,u1,s5,o5,m5,u5,p,diff=row
+        if s1!=5*s5 or s5>287 or not 0<=diff<=p:
+            raise ValueError('private session grid mismatch')
+        for n,s,o,m,u in ((1,s1,o1,m1,u1),(5,s5,o5,m5,u5)):
+            if m>s or u>o or o!=s-m+u or u>86400-s or o>12000:
+                raise ValueError('private session slot mismatch')
+            for name,value in (('scheduled',s),('observed',o),('missing',m),('unexpected',u)):
+                out[f'{name}_{n}m']+=value
+        incomplete=bool(m1+u1+m5+u5)
+        if p!=(s5 if s5 and not incomplete else 0):
+            raise ValueError('private session comparison mismatch')
+        if not s5:
+            out['closed_days_with_candles']+=int(incomplete)
+        else:
+            out['scheduled_sessions']+=1
+            if incomplete:
+                out['incomplete_or_unexpected_sessions']+=1
+            elif diff:
+                out['rollup_disagreement_sessions']+=1
+            else:
+                out['complete_consistent_sessions']+=1
+        out['compared_5m']+=p
+        out['different_5m']+=diff
+    if (out['observed_1m'],out['observed_5m'])!=sizes:
+        raise ValueError('private month response count mismatch')
+    return out
+
+
+def _date_record(d,grids,native):
+    # Primary record calculation from the parsed timestamp sets and exact OHLC.
+    counts=[]
+    complete=True
+    for n in (1,5):
+        g=grids[n][d]
+        actual={t for t in native[n] if t.date()==d}
+        counts.extend((len(g),len(actual),len(g-actual),len(actual-g)))
+        complete &= g==actual
+    p=diff=0
+    if complete:
+        for t in grids[5][d]:
+            seq=[native[1][t+timedelta(minutes=i)] for i in range(5)]
+            roll=(seq[0][0],max(x[1] for x in seq),min(x[2] for x in seq),seq[-1][3])
+            p+=1
+            diff+=roll!=native[5][t]
+    return (*counts,p,diff)
+
+
+def _verify_month_records(a,b,grids,native,records):
+    """Check records against actual parsed bars and registered grids, in memory.
+
+    This is an internal consistency check, not independent source authentication.
+    The verified child code and its private memory remain trusted.
+    """
+    sizes=(len(native[1]),len(native[5]))
+    out=_fold_month_records(a,b,records,sizes)
+    days=set(records)
+    if set(grids)!={1,5} or any(set(grids[n])!=days for n in (1,5)):
+        raise ValueError('private registered date mismatch')
+    # Partition the actual bars once and independently count membership.
+    by={n:{d:{} for d in days} for n in (1,5)}
+    for n in (1,5):
+        for t,bar in native[n].items():
+            if t.date() not in days:
+                raise ValueError('private observed date mismatch')
+            by[n][t.date()][t]=bar
+    for d,row in records.items():
+        g1,g5=grids[1][d],grids[5][d]
+        expanded={t+timedelta(minutes=i) for t in g5 for i in range(5)}
+        if (expanded!=g1 or len(g1)!=5*len(g5)
+                or any(t.date()!=d for t in g1|g5)):
+            raise ValueError('private registered grid mismatch')
+        a1,a5=by[1][d],by[5][d]
+        m1=sum(t not in a1 for t in g1)
+        m5=sum(t not in a5 for t in g5)
+        u1=sum(t not in g1 for t in a1)
+        u5=sum(t not in g5 for t in a5)
+        p=diff=0
+        if g5 and not (m1+m5+u1+u5):
+            for t in g5:
+                o,h,l,c=a1[t]
+                for i in range(1,5):
+                    bar=a1[t+timedelta(minutes=i)]
+                    h=max(h,bar[1]); l=min(l,bar[2]); c=bar[3]
+                p+=1
+                diff+=int((o,h,l,c)!=a5[t])
+        want=(len(g1),len(a1),m1,u1,len(g5),len(a5),m5,u5,p,diff)
+        if row!=want:
+            raise ValueError('private session evidence mismatch')
+    return out
+
+
+def _inspect_month(*, registration, expected_registration_sha256, year, month, receipt_index, objects, local_evidence=None):
     """Pure internal diagnostic kernel. Caller must establish scope and authority."""
     a,b,grids,jobs=_scope(registration,expected_registration_sha256,year,month)
     if type(receipt_index) is not dict or type(objects) is not dict:
@@ -195,31 +305,11 @@ def _inspect_month(*, registration, expected_registration_sha256, year, month, r
         if type(raw) is not bytes or len(raw)!=r['size'] or _sha(raw)!=r['sha256']:
             raise ValueError('raw payload mismatch')
         native[n]=_bars(raw,a,b,n,received)
-    report={'scheduled_sessions':0,'complete_consistent_sessions':0,'incomplete_or_unexpected_sessions':0,
-            'rollup_disagreement_sessions':0,'closed_days_with_candles':0,
-            'scheduled_1m':0,'scheduled_5m':0,'observed_1m':0,'observed_5m':0,
-            'missing_1m':0,'missing_5m':0,'unexpected_1m':0,'unexpected_5m':0,
-            'compared_5m':0,'different_5m':0}
-    for d in sorted(grids[1]):
-        complete=True
-        for n in (1,5):
-            g=grids[n][d]; actual={t for t in native[n] if t.date()==d}
-            for label,v in [('scheduled',len(g)),('observed',len(actual)),('missing',len(g-actual)),('unexpected',len(actual-g))]:
-                report[f'{label}_{n}m']+=v
-            complete &= g==actual
-        if not grids[1][d]:
-            report['closed_days_with_candles']+=int(not complete)
-            continue
-        report['scheduled_sessions']+=1
-        if not complete:
-            report['incomplete_or_unexpected_sessions']+=1
-            continue
-        diff=0
-        for t in grids[5][d]:
-            seq=[native[1][t+timedelta(minutes=i)] for i in range(5)]
-            roll=(seq[0][0],max(x[1] for x in seq),min(x[2] for x in seq),seq[-1][3])
-            diff+=roll!=native[5][t]
-        report['compared_5m']+=len(grids[5][d]); report['different_5m']+=diff
-        report['rollup_disagreement_sessions']+=int(diff>0)
-        report['complete_consistent_sessions']+=int(diff==0)
+    records={d:_date_record(d,grids,native) for d in sorted(grids[1])}
+    report=_verify_month_records(a,b,grids,native,records)
+    if local_evidence is not None:
+        # Internal caller only. Counts and dates never leave the isolated child.
+        if type(local_evidence) is not list or local_evidence:
+            raise ValueError('private evidence sink mismatch')
+        local_evidence.append((records,(len(native[1]),len(native[5]))))
     return report

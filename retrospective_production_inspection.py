@@ -10,7 +10,7 @@ import stat
 
 from retrospective_storage import _read, _quiet, _file, _identity, digest, MAX_DB, MAX_REG, MAX_RAW
 from retrospective_full_inspection import ENGINE, MANIFESTS, REPORTS, MONTHS, _routes, _parts
-from retrospective_inspection import _decode, _hex, _scope, _receipt, _inspect_month
+from retrospective_inspection import _decode, _hex, _scope, _receipt, _inspect_month, _month, _fold_month_records
 
 from retrospective_journal import read_journal
 
@@ -160,10 +160,20 @@ def _bound(app, refs, *, expected, pins, charged):
             objects['/'.join(parts)] = body; objects['/'.join(raw_parts)] = raw
         sums = {}
         for y,m in MONTHS:
+            evidence=[]
             result = _inspect_month(registration=reg,
-                        expected_registration_sha256=expected, year=y, month=m, receipt_index=index, objects=objects)
-            for k,v in result.items():
-                if type(v) is int: sums[k] = sums.get(k,0)+v
+                        expected_registration_sha256=expected, year=y, month=m, receipt_index=index,
+                        objects=objects, local_evidence=evidence)
+            if len(evidence)!=1:
+                raise ValueError('private month evidence missing')
+            records,sizes=evidence.pop()
+            checked=_fold_month_records(*_month(y,m),records,sizes)
+            if (type(result) is not dict or result.keys()!=checked.keys()
+                    or any(type(result[k]) is not int or result[k]!=v for k,v in checked.items())):
+                raise ValueError('private month aggregate mismatch')
+            for k,v in checked.items():
+                sums[k]=sums.get(k,0)+v
+            del records,sizes,checked,evidence,result
         _quiet(fd)
         if (_read(fd, ('sealed','registration.json'), MAX_REG) != reg or _read(fd, ('sealed','requests.sqlite'), MAX_DB) != db
                 or _read(dfd, ('.warehouse-v1.registration-id',), 128).decode('ascii') != anchor or controls() != children):

@@ -48,6 +48,29 @@ class ProductionTests(unittest.TestCase):
         out=self.run_bound(); self.assertEqual((out['verified_receipts'],out['complete_consistent_sessions']),(68,34))
         self.assertFalse(out['independent_custody_authenticated']); self.assertFalse(out['real_training_authorized'])
         self.assertEqual(before,{p:p.read_bytes() for p in self.base.rglob('*') if p.is_file()})
+    def test_private_month_aggregate_alteration_rejected(self):
+        from retrospective_inspection import _inspect_month
+        def changed(**kwargs):
+            report=_inspect_month(**kwargs)
+            report['different_5m']+=1
+            return report
+        with patch('retrospective_production_inspection._inspect_month',side_effect=changed):
+            with self.assertRaisesRegex(ValueError,'private month aggregate mismatch'):
+                self.run_bound()
+
+    def test_private_evidence_required_and_never_returned(self):
+        from retrospective_inspection import _inspect_month
+        def missing(**kwargs):
+            kwargs.pop('local_evidence')
+            return _inspect_month(**kwargs)
+        with patch('retrospective_production_inspection._inspect_month',side_effect=missing):
+            with self.assertRaisesRegex(ValueError,'private month evidence missing'):
+                self.run_bound()
+        out=self.run_bound()
+        from retrospective_launcher import COUNT_FIELDS,FALSE_FIELDS,FIXED_COUNTS
+        self.assertEqual(set(out),set(COUNT_FIELDS)|set(FALSE_FIELDS)|set(FIXED_COUNTS)|{'evidence_class'})
+        self.assertTrue(all(type(v) in (str,int,bool) for v in out.values()))
+
     def test_extra_schema(self):
         self.change('CREATE TABLE extra(x)')
         with self.assertRaisesRegex(ValueError,'DDL mismatch'): self.run_bound()

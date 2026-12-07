@@ -182,6 +182,8 @@ def _child(uid,hidden,namespaces,config_pin):
         expected=cfg['expected'],pins=cfg['pins'],charged=cfg['charged'])
     if report['reference_children']!=cfg['reference_children']:
         raise ValueError('reference count mismatch')
+    # _bound has verified and folded private records before returning counts.
+    # This external-schema check is a secondary sanity check, not provenance.
     validate_report(_encoded(report))
     _verify_tree(projected,manifest)
     print(_encoded(report).decode('ascii'))
