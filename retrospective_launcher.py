@@ -125,6 +125,45 @@ def validate_report(raw):
             report['missing_1m'] or report['missing_5m'] or
             report['compared_5m']!=report['scheduled_5m']):
         raise ValueError('complete session count mismatch')
+
+    # Aggregate implications of _inspect_month: complete scheduled sessions
+    # compare all their slots; incomplete sessions compare none. Closed days
+    # contribute unexpected candles only, never missing scheduled slots.
+    incomplete=report['incomplete_or_unexpected_sessions']
+    consistent=report['complete_consistent_sessions']
+    disagreement=report['rollup_disagreement_sessions']
+    closed=report['closed_days_with_candles']
+    affected=incomplete+closed
+    missing1,missing5=report['missing_1m'],report['missing_5m']
+    unexpected1,unexpected5=report['unexpected_1m'],report['unexpected_5m']
+    unexpected=unexpected1+unexpected5
+    if (closed>unexpected or affected>missing1+missing5+unexpected or
+            (unexpected and not affected)):
+        raise ValueError('affected date count mismatch')
+
+    compared=report['compared_5m']
+    different=report['different_5m']
+    lost=report['scheduled_5m']-compared
+    # _grid accepts disjoint, same-date HH:MM windows of lengths divisible
+    # by five. At most floor(1439/5)=287 five-minute slots fit per date.
+    # Do not assume every registered session has the usual 75 slots.
+    max_slots=287
+    if (report['scheduled_1m']!=5*report['scheduled_5m'] or
+            not incomplete<=lost<=max_slots*incomplete or
+            not consistent+disagreement<=compared<=max_slots*(consistent+disagreement) or
+            missing1>5*lost or missing5>lost):
+        raise ValueError('comparison coverage mismatch')
+    # A consistent session has at least one agreement; each disagreement
+    # session has at least one and at most max_slots differing comparisons.
+    if compared-different<consistent or different>max_slots*disagreement:
+        raise ValueError('comparison outcome mismatch')
+
+    # _stamp uses whole-second timestamps (fractional zeros only); _bars
+    # rejects duplicates. Unexpected bars can occur only on affected dates
+    # and cannot occupy any scheduled timestamp, including a missing one.
+    if (unexpected1>86400*affected-5*lost or
+            unexpected5>86400*affected-lost):
+        raise ValueError('unexpected timestamp capacity mismatch')
     return report
 
 

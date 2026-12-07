@@ -57,6 +57,72 @@ class LauncherTests(unittest.TestCase):
         d=report(); d.update(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
                              missing_1m=1,observed_1m=262139,compared_5m=52353)
         self.assertEqual(validate_report(enc(d)),d)
+    def test_r4_impossible_aggregate_reports(self):
+        cases=[
+            dict(closed_days_with_candles=1),
+            dict(unexpected_1m=1,observed_1m=262141),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,compared_5m=52353),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_1m=1,observed_1m=262139),
+            dict(complete_consistent_sessions=0,incomplete_or_unexpected_sessions=703,
+                 missing_5m=703,observed_5m=51725,compared_5m=1),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_5m=2,observed_5m=52426,compared_5m=52427),
+            dict(complete_consistent_sessions=702,rollup_disagreement_sessions=1,different_5m=52428),
+        ]
+        for children in (15,20):
+            for change in cases:
+                with self.subTest(children=children,change=change):
+                    d=report(); d.update(reference_children=children,**change)
+                    with self.assertRaises(ValueError): validate_report(enc(d))
+
+    def test_aggregate_capacity_boundaries(self):
+        cases=[
+            # One unexpected candle cannot explain two affected dates.
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 closed_days_with_candles=1,unexpected_1m=1,observed_1m=262141,compared_5m=52427),
+            # Closed dates require unexpected candles, not missing slots.
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 closed_days_with_candles=1,missing_1m=2,observed_1m=262138,compared_5m=52427),
+            # Five observed scheduled minutes are needed per comparison.
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_1m=6,observed_1m=262134,compared_5m=52427),
+            # The daily grid cannot contain 288 five-minute slots.
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_1m=1,observed_1m=262139,compared_5m=52140),
+            dict(complete_consistent_sessions=1,incomplete_or_unexpected_sessions=702,
+                 missing_5m=702,observed_5m=51726,compared_5m=288),
+            dict(complete_consistent_sessions=702,rollup_disagreement_sessions=1,different_5m=288),
+            # Unique whole-second timestamps on a single closed day.
+            dict(closed_days_with_candles=1,unexpected_5m=86401,observed_5m=138829),
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                d=report(); d.update(change)
+                with self.assertRaises(ValueError): validate_report(enc(d))
+
+    def test_valid_aggregate_boundary_controls(self):
+        cases=[
+            # A short session may contribute just one comparison.
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_1m=5,observed_1m=262135,compared_5m=52427),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 unexpected_1m=1,observed_1m=262141,compared_5m=52427),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 closed_days_with_candles=1,missing_1m=1,observed_1m=262140,
+                 unexpected_1m=1,compared_5m=52427),
+            dict(complete_consistent_sessions=0,incomplete_or_unexpected_sessions=703,
+                 missing_5m=703,observed_5m=51725,compared_5m=0),
+            dict(complete_consistent_sessions=0,rollup_disagreement_sessions=703,different_5m=52428),
+            dict(complete_consistent_sessions=702,rollup_disagreement_sessions=1,different_5m=287),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 missing_5m=287,observed_5m=52141,compared_5m=52141),
+        ]
+        for change in cases:
+            with self.subTest(change=change):
+                d=report(); d.update(change)
+                self.assertEqual(validate_report(enc(d)),d)
+
     def test_actual_process_success(self):
         self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
     def test_actual_output_overflow(self):
