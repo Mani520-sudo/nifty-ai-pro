@@ -160,6 +160,96 @@ class LauncherTests(unittest.TestCase):
                 d[f'observed_{n}m']=d[f'scheduled_{n}m']-d[f'missing_{n}m']+d[f'unexpected_{n}m']
             self.assertEqual(validate_report(enc(d)),d)
 
+    def test_r5_joint_monthly_counterexamples(self):
+        cases=[
+            dict(closed_days_with_candles=12,unexpected_1m=144000,observed_1m=406140),
+            dict(closed_days_with_candles=12,unexpected_5m=144000,observed_5m=196428),
+            dict(closed_days_with_candles=30,unexpected_5m=350000,observed_5m=402428),
+            dict(complete_consistent_sessions=702,incomplete_or_unexpected_sessions=1,
+                 compared_5m=52353,missing_1m=1,unexpected_1m=143626,
+                 observed_1m=405765,closed_days_with_candles=11),
+        ]
+        for children in (15,20):
+            for change in cases:
+                with self.subTest(children=children,change=change):
+                    d=report(); d.update(reference_children=children,**change)
+                    with self.assertRaisesRegex(ValueError,'joint monthly capacity'):
+                        validate_report(enc(d))
+
+    def test_joint_monthly_capacity_neighbors(self):
+        # 22 longest eligible months have 680 dates. With 12 affected
+        # months, at least 23 complete sessions must share their capacity.
+        for n,days,limit in ((1,11,132000),(5,11,132000),
+                             (1,12,143885),(5,12,143977),(5,30,317172)):
+            for delta in (0,1):
+                # The 11-month saturation control has no invalid +1 case
+                # for this guard (the older affected-month cap rejects it).
+                d=report(); d['closed_days_with_candles']=days
+                d[f'unexpected_{n}m']=limit+delta
+                d[f'observed_{n}m']+=limit+delta
+                with self.subTest(n=n,days=days,delta=delta):
+                    if delta:
+                        with self.assertRaises(ValueError): validate_report(enc(d))
+                    else:
+                        self.assertEqual(validate_report(enc(d)),d)
+
+    def test_joint_monthly_randomized_impossibilities(self):
+        rng=random.Random(6051702)
+        for _ in range(120):
+            n=rng.choice((1,5))
+            extras=144000-rng.randrange(115 if n==1 else 23)
+            d=report(); d['closed_days_with_candles']=12
+            d[f'unexpected_{n}m']=extras; d[f'observed_{n}m']+=extras
+            with self.assertRaisesRegex(ValueError,'joint monthly capacity'):
+                validate_report(enc(d))
+        for _ in range(120):
+            k=rng.randint(20,33)
+            extras=rng.randint(12000*k+2400*(34-k)-52428+1,
+                               min(12000*k,408000-52428))
+            d=report(); d.update(closed_days_with_candles=k,unexpected_5m=extras,
+                                 observed_5m=52428+extras)
+            with self.assertRaisesRegex(ValueError,'joint monthly capacity'):
+                validate_report(enc(d))
+
+    def test_joint_monthly_constructive_reports(self):
+        from calendar import monthrange
+        rng=random.Random(6051701)
+        lengths=[monthrange(y,m)[1] for y in (2022,2023,2024)
+                 for m in range(1,13) if (y,m) not in {(2022,1),(2024,4)}]
+        slots=[75]*698+[15,15,16,16,16]
+        for _ in range(250):
+            rng.shuffle(slots)
+            d=report(); d.update(complete_consistent_sessions=0,compared_5m=0)
+            offset=0
+            for length in lengths:
+                month1=month5=0
+                n=min(21,len(slots)-offset)
+                for size in slots[offset:offset+n]:
+                    if rng.randrange(4):
+                        d['compared_5m']+=size
+                        month1+=5*size; month5+=size
+                        diff=rng.randrange(size+1)
+                        d['different_5m']+=diff
+                        d['rollup_disagreement_sessions' if diff else 'complete_consistent_sessions']+=1
+                    else:
+                        d['incomplete_or_unexpected_sessions']+=1
+                        m1=rng.randint(1,5*size); m5=rng.randint(0,size)
+                        d['missing_1m']+=m1; d['missing_5m']+=m5
+                        month1+=5*size-m1; month5+=size-m5
+                offset+=n
+                for _ in range(length-n):
+                    if rng.randrange(6)==0:
+                        u1=rng.randint(0,min(500,12000-month1))
+                        u5=rng.randint(0,min(500,12000-month5))
+                        month1+=u1; month5+=u5
+                        d['unexpected_1m']+=u1; d['unexpected_5m']+=u5
+                        d['closed_days_with_candles']+=bool(u1+u5)
+                self.assertLessEqual(max(month1,month5),12000)
+            self.assertEqual(offset,703)
+            for n in (1,5):
+                d[f'observed_{n}m']=d[f'scheduled_{n}m']-d[f'missing_{n}m']+d[f'unexpected_{n}m']
+            self.assertEqual(validate_report(enc(d)),d)
+
     def test_actual_process_success(self):
         self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
     def test_actual_output_overflow(self):

@@ -3,6 +3,7 @@
 The production launch remains deliberately unavailable. A separately reviewed
 activation must bind trusted runtime, exact code, reviewer and local rights.
 """
+from calendar import monthrange
 from contextlib import closing
 from hashlib import sha256
 import json
@@ -91,6 +92,48 @@ def _unique(pairs):
     return d
 
 
+def _monthly_capacity_possible(affected, complete, compared, rows1, rows5):
+    """Necessary joint date/row feasibility, not a calendar or source proof."""
+    lengths=[monthrange(y,m)[1] for y in (2022,2023,2024) for m in range(1,13)
+             if (y,m) not in {(2022,1),(2024,4)}]
+    total_days=sum(lengths)
+    # Bit k of possible[n] means n eligible months can contain k dates.
+    possible=[1]+[0]*len(lengths)
+    for length in lengths:
+        for n in range(len(lengths),0,-1):
+            possible[n] |= possible[n-1] << length
+    for inside in range(int(affected>0),min(len(lengths),affected)+1):
+        outside=len(lengths)-inside
+        # Anomalous rows and complete comparisons share both response caps.
+        inside_cap=min((12000*inside-rows1)//5,12000*inside-rows5)
+        if inside_cap<0:
+            continue
+        lo=max(0,compared-inside_cap)
+        hi=min(compared,2400*outside)
+        if lo>hi:
+            continue
+        # c = complete sessions outside; p = comparisons outside.
+        # Need lo<=p<=hi, c<=p<=287*c, and
+        # complete-c<=compared-p<=287*(complete-c).
+        # Eliminate p by intersecting these intervals (integer bounds).
+        min_c=max(0,(lo+286)//287,complete+lo-compared)
+        max_c=min(complete,hi,(hi-compared+287*complete)//287)
+        if min_c>max_c:
+            continue
+        days=possible[outside]
+        while days:
+            bit=days & -days
+            outside_days=bit.bit_length()-1
+            days-=bit
+            inside_days=total_days-outside_days
+            if inside_days<affected:
+                continue
+            # Affected dates and complete sessions are disjoint.
+            if max(min_c,complete-(inside_days-affected))<=min(max_c,outside_days):
+                return True
+    return False
+
+
 def validate_report(raw):
     """Only the original scope's non-price counts and explicit limitations."""
     if type(raw) is not bytes or not 0<len(raw)<=MAX_OUTPUT:
@@ -171,6 +214,9 @@ def validate_report(raw):
     if (unexpected1+5*lost-missing1>affected_month_cap or
             unexpected5+lost-missing5>affected_month_cap):
         raise ValueError('affected month capacity mismatch')
+    if not _monthly_capacity_possible(affected,consistent+disagreement,compared,
+            unexpected1+5*lost-missing1,unexpected5+lost-missing5):
+        raise ValueError('joint monthly capacity mismatch')
     return report
 
 
