@@ -164,6 +164,13 @@ def validate_report(raw):
     if (unexpected1>86400*affected-5*lost or
             unexpected5>86400*affected-lost):
         raise ValueError('unexpected timestamp capacity mismatch')
+    # Each of the 34 eligible monthly responses at either resolution has
+    # at most 12000 rows. All unexpected and all observed scheduled bars
+    # of incomplete sessions are in months containing affected dates.
+    affected_month_cap=12000*min(34,affected)
+    if (unexpected1+5*lost-missing1>affected_month_cap or
+            unexpected5+lost-missing5>affected_month_cap):
+        raise ValueError('affected month capacity mismatch')
     return report
 
 

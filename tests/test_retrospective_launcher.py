@@ -1,4 +1,5 @@
 import json
+import random
 import os
 from pathlib import Path
 import sys
@@ -93,6 +94,8 @@ class LauncherTests(unittest.TestCase):
             dict(complete_consistent_sessions=1,incomplete_or_unexpected_sessions=702,
                  missing_5m=702,observed_5m=51726,compared_5m=288),
             dict(complete_consistent_sessions=702,rollup_disagreement_sessions=1,different_5m=288),
+            # One affected day is in only one bounded monthly response.
+            dict(closed_days_with_candles=1,unexpected_5m=12001,observed_5m=64429),
             # Unique whole-second timestamps on a single closed day.
             dict(closed_days_with_candles=1,unexpected_5m=86401,observed_5m=138829),
         ]
@@ -122,6 +125,40 @@ class LauncherTests(unittest.TestCase):
             with self.subTest(change=change):
                 d=report(); d.update(change)
                 self.assertEqual(validate_report(enc(d)),d)
+
+    def test_generated_session_aggregation(self):
+        # Derive aggregates from individual generated dates, independently
+        # of the validator. Include short sessions and every outcome category.
+        rng=random.Random(20261207)
+        slots=[75]*698+[15,15,16,16,16]
+        self.assertEqual(sum(slots),52428)
+        for _ in range(250):
+            d=report()
+            for k in ('complete_consistent_sessions','incomplete_or_unexpected_sessions',
+                      'rollup_disagreement_sessions','compared_5m','different_5m'):
+                d[k]=0
+            for nslots in slots:
+                kind=rng.randrange(4)
+                if kind<2:
+                    d['complete_consistent_sessions']+=1
+                    d['compared_5m']+=nslots
+                elif kind==2:
+                    d['rollup_disagreement_sessions']+=1
+                    d['compared_5m']+=nslots
+                    d['different_5m']+=rng.randint(1,nslots)
+                else:
+                    d['incomplete_or_unexpected_sessions']+=1
+                    m1=rng.randint(0,5*nslots); m5=rng.randint(0,nslots)
+                    u1=rng.randrange(4); u5=rng.randrange(4)
+                    if not (m1+m5+u1+u5): u1=1
+                    d['missing_1m']+=m1; d['missing_5m']+=m5
+                    d['unexpected_1m']+=u1; d['unexpected_5m']+=u5
+            for _ in range(rng.randrange(20)):
+                d['closed_days_with_candles']+=1
+                d['unexpected_5m']+=rng.randint(1,4)
+            for n in (1,5):
+                d[f'observed_{n}m']=d[f'scheduled_{n}m']-d[f'missing_{n}m']+d[f'unexpected_{n}m']
+            self.assertEqual(validate_report(enc(d)),d)
 
     def test_actual_process_success(self):
         self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
