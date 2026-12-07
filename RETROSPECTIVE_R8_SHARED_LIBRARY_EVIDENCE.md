@@ -1,0 +1,9 @@
+# R8 evaluator generated rehearsal — review draft, not approved for execution
+
+All seven previous package checks and all six subsequently requested shared-library package checks reported no discrepancies, including libc6 in both sets. Twelve unique named packages checked. Evaluator uid 997, gid 986, group 986 matches. Both binary SHA-256 pins match; all direct libraries resolve; actual full runtime dependency closure and trust/update policy still require review. Operator evidence only.
+
+GitHub root-only run 47899787089 was observed queued, no jobs returned. Do not record the six tests as passed. No paid services or local container installation required by the proposed approach.
+
+The accompanying draft scripts/RETROSPECTIVE_R8_EVALUATOR_REHEARSAL_DRAFT.sh is NOT an authorization or an instruction to run now. It proposes staging only 14 pinned public files, root-owned and read-only under a fresh /run directory, then running the unchanged generated-only rehearsal under the actual evaluator identity with isolated Python and a clean environment. It does not stage original data, references, approval files or an operational bootstrap. It must be reviewed before any sudo/evaluator execution, including path/ownership, sudo and cleanup assumptions, exact import dependencies, fixed identity, actual target namespace behavior, runtime closure, and output interpretation. A failed check must stop rather than weaken guards. The script has been authored but not executed. Target installation, approval and account-holder authorization remain separate and NOT_APPROVED. No private warehouse access, training, acquisition or spending.
+
+The reviewed R8 executable remains unchanged. The six root-only tests and this evaluator rehearsal are distinct evidence gates. Do not require another reader correction cycle unless a material integrated reader defect is found.
