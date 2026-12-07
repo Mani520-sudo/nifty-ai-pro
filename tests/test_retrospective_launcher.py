@@ -250,6 +250,81 @@ class LauncherTests(unittest.TestCase):
                 d[f'observed_{n}m']=d[f'scheduled_{n}m']-d[f'missing_{n}m']+d[f'unexpected_{n}m']
             self.assertEqual(validate_report(enc(d)),d)
 
+    def test_r6_disagreement_monthly_packing(self):
+        for children in (15,20):
+            for n,extras in ((1,143885),(5,143977)):
+                for different in (50700,50799):
+                    d=report()
+                    d.update(reference_children=children,closed_days_with_candles=12,
+                             complete_consistent_sessions=526,rollup_disagreement_sessions=177,
+                             different_5m=different)
+                    d[f'unexpected_{n}m']=extras
+                    d[f'observed_{n}m']+=extras
+                    with self.subTest(children=children,n=n,different=different):
+                        with self.assertRaisesRegex(ValueError,'joint monthly capacity'):
+                            validate_report(enc(d))
+                d=report()
+                d.update(reference_children=children,closed_days_with_candles=12,
+                         complete_consistent_sessions=527,rollup_disagreement_sessions=176,
+                         different_5m=50512)
+                d[f'unexpected_{n}m']=extras
+                d[f'observed_{n}m']+=extras
+                self.assertEqual(validate_report(enc(d)),d)
+
+    def test_disagreement_packing_negative_family(self):
+        for n,extras in ((1,143885),(5,143977)):
+            for different in range(50640,50800):
+                d=report()
+                d.update(closed_days_with_candles=12,complete_consistent_sessions=526,
+                         rollup_disagreement_sessions=177,different_5m=different)
+                d[f'unexpected_{n}m']=extras
+                d[f'observed_{n}m']+=extras
+                with self.subTest(n=n,different=different):
+                    with self.assertRaisesRegex(ValueError,'joint monthly capacity'):
+                        validate_report(enc(d))
+
+    def test_whole_session_packing_direct_oracle(self):
+        from retrospective_launcher import _packed_slots
+        # Direct dynamic programming over all monthly session allocations.
+        # The previous row holds an independently calculated maximum.
+        previous=[0]+[-10**9]*100
+        for months in range(1,12):
+            current=[max(previous[n-j]+min(287*j,2400) for j in range(n+1))
+                     for n in range(101)]
+            for n,want in enumerate(current):
+                self.assertEqual(_packed_slots(n,months),want)
+            previous=current
+
+    def test_joint_monthly_packing_constructive_helper(self):
+        from calendar import monthrange
+        from retrospective_launcher import _monthly_capacity_possible
+        rng=random.Random(706703)
+        lengths=[monthrange(y,m)[1] for y in (2022,2023,2024) for m in range(1,13)
+                 if (y,m) not in {(2022,1),(2024,4)}]
+        for _ in range(1000):
+            affected=complete=compared=rows1=rows5=disagreement=different=0
+            for days in lengths:
+                row1=row5=0
+                for day in range(days):
+                    kind=rng.randrange(6)
+                    if kind in (0,1): continue
+                    if kind==2:
+                        u1=rng.randrange(min(1000,12000-row1)+1)
+                        u5=rng.randrange(min(1000,12000-row5)+1)
+                        if u1+u5:
+                            affected+=1; rows1+=u1; rows5+=u5
+                            row1+=u1; row5+=u5
+                        continue
+                    pmax=min(287,(12000-row1)//5,12000-row5)
+                    if not pmax: continue
+                    p=rng.randint(1,pmax)
+                    d=rng.randrange(p+1) if kind==3 else 0
+                    complete+=1; compared+=p; disagreement+=bool(d); different+=d
+                    row1+=5*p; row5+=p
+                self.assertLessEqual(max(row1,row5),12000)
+            self.assertTrue(_monthly_capacity_possible(affected,complete,compared,
+                                                       rows1,rows5,disagreement,different))
+
     def test_actual_process_success(self):
         self.assertEqual(_bounded_fixture_command([sys.executable,'-I','-S','-c','print("ok")']),b'ok\n')
     def test_actual_output_overflow(self):

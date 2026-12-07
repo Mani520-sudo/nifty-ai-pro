@@ -92,19 +92,26 @@ def _unique(pairs):
     return d
 
 
-def _monthly_capacity_possible(affected, complete, compared, rows1, rows5):
-    """Necessary joint date/row feasibility, not a calendar or source proof."""
+def _packed_slots(sessions, months):
+    # Each month holds at most 2400 comparisons. Eight 287-slot sessions
+    # fit, then at most 104 more slots from a ninth. Concave marginal
+    # capacity: distribute the first eight sessions before ninth sessions.
+    return 287*min(sessions,8*months)+104*min(max(0,sessions-8*months),months)
+
+
+def _monthly_capacity_possible(affected, complete, compared, rows1, rows5,
+                               disagreement, different):
+    """Necessary joint feasibility; not an exact calendar or source proof."""
     lengths=[monthrange(y,m)[1] for y in (2022,2023,2024) for m in range(1,13)
              if (y,m) not in {(2022,1),(2024,4)}]
     total_days=sum(lengths)
-    # Bit k of possible[n] means n eligible months can contain k dates.
     possible=[1]+[0]*len(lengths)
     for length in lengths:
         for n in range(len(lengths),0,-1):
             possible[n] |= possible[n-1] << length
+    consistent=complete-disagreement
     for inside in range(int(affected>0),min(len(lengths),affected)+1):
         outside=len(lengths)-inside
-        # Anomalous rows and complete comparisons share both response caps.
         inside_cap=min((12000*inside-rows1)//5,12000*inside-rows5)
         if inside_cap<0:
             continue
@@ -112,14 +119,13 @@ def _monthly_capacity_possible(affected, complete, compared, rows1, rows5):
         hi=min(compared,2400*outside)
         if lo>hi:
             continue
-        # c = complete sessions outside; p = comparisons outside.
-        # Need lo<=p<=hi, c<=p<=287*c, and
-        # complete-c<=compared-p<=287*(complete-c).
-        # Eliminate p by intersecting these intervals (integer bounds).
+        # First bound outside complete sessions with the R6 interval.
         min_c=max(0,(lo+286)//287,complete+lo-compared)
         max_c=min(complete,hi,(hi-compared+287*complete)//287)
         if min_c>max_c:
             continue
+        # Union of feasible outside-session intervals over exact month lengths.
+        candidates=0
         days=possible[outside]
         while days:
             bit=days & -days
@@ -128,9 +134,43 @@ def _monthly_capacity_possible(affected, complete, compared, rows1, rows5):
             inside_days=total_days-outside_days
             if inside_days<affected:
                 continue
-            # Affected dates and complete sessions are disjoint.
-            if max(min_c,complete-(inside_days-affected))<=min(max_c,outside_days):
-                return True
+            lower=max(min_c,complete-(inside_days-affected))
+            upper=min(max_c,outside_days)
+            if lower<=upper:
+                candidates |= ((1 << (upper-lower+1))-1) << lower
+        if not candidates:
+            continue
+        # Precompute whole-session packing ceilings. Even inside affected
+        # months no individual monthly response can exceed 2400 comparisons.
+        out_pack=[_packed_slots(n,outside) for n in range(complete+1)]
+        in_pack=[min(inside_cap,_packed_slots(n,inside)) for n in range(complete+1)]
+        # A fast necessary difference bound independent of date allocation.
+        if different>max(out_pack[g]+in_pack[disagreement-g]
+                         for g in range(disagreement+1)):
+            continue
+        while candidates:
+            bit=candidates & -candidates
+            c=bit.bit_length()-1
+            candidates-=bit
+            ci=complete-c
+            p_lo=max(lo,c,compared-in_pack[ci])
+            p_hi=min(hi,out_pack[c],compared-ci)
+            if p_lo>p_hi:
+                continue
+            # Allocate whole disagreement sessions outside (g) and inside.
+            # For fixed g, consistent sessions require one agreement each.
+            # Eliminate outside differences and comparison counts by interval
+            # intersection, retaining the same allocation for both budgets.
+            for g in range(max(0,c-consistent),min(c,disagreement)+1):
+                gi=disagreement-g
+                so=c-g
+                si=ci-gi
+                fo=out_pack[g]
+                fi=in_pack[gi]
+                if fo<g or fi<gi or different>fo+fi:
+                    continue
+                if max(p_lo,different-fi+so)<=min(p_hi,compared-si+fo-different):
+                    return True
     return False
 
 
@@ -215,7 +255,7 @@ def validate_report(raw):
             unexpected5+lost-missing5>affected_month_cap):
         raise ValueError('affected month capacity mismatch')
     if not _monthly_capacity_possible(affected,consistent+disagreement,compared,
-            unexpected1+5*lost-missing1,unexpected5+lost-missing5):
+            unexpected1+5*lost-missing1,unexpected5+lost-missing5,disagreement,different):
         raise ValueError('joint monthly capacity mismatch')
     return report
 
