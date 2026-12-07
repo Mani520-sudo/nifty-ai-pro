@@ -1,0 +1,5 @@
+# R8 runtime package verification — operator-reported
+
+Operator reported no discrepancies from dpkg -V for python3, python3.12, python3.12-minimal, libpython3.12-minimal, libpython3.12-stdlib, bubblewrap and libc6. Docker and Podman are not installed. The supplied excerpt omitted the evaluator identity and ldd outputs; those checks are not recorded as passed. Package verification is a package-database comparison, not independent authentication of the complete runtime dependency closure.
+
+Use a standard disposable GitHub-hosted Ubuntu VM for the six existing root-only public generated-fixture tests if the isolated workflow is supported. The repository is public; GitHub documents standard hosted runner usage as free for public repositories. No artifacts, caches, paid runners, secrets, private inputs, host mounts, original warehouse access or installation. This is separate from the target Mint evaluator runtime and does not approve final activation. The candidate release source and both activation pins are unchanged.
