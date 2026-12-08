@@ -1,0 +1,35 @@
+# NIFTY AI PRO — data-first research inventory (2026-12-08)
+
+Objective: maximize independently validated net predictive and trading value; no routine premium reviews. Do not conflate availability, coding, generated tests, market training, out-of-sample evidence or live readiness. All real-data access remains subject to actual rights and local data admission; existing disabled release and warehouse unchanged. Budget target zero, overall ceiling INR 2000 requires explicit purchase approval.
+
+| Family | Current evidence | Next research |
+|---|---|---|
+| Native index OHLC | Historical collection previously indexed; quality and rights not admitted | Audit gaps, timestamps, duplicates, OHLC, session calendar, revised records, compare 1m/5m |
+| Candle geometry and patterns | 76-feature standalone generated prototype includes 18 flag candidates; prior repository geometry module exists | Test all relevant definitions, trend-conditioned hammer/hanging man/shooting star, tweezers, gaps, sequences and rarity; no assumed efficacy |
+| Trend/momentum | EMA, SMA, MACD, Wilder RSI, returns in generated prototype; prior modules exist | ROC, ADX/DMI, stochastic, CCI, oscillators, slope, divergence with confirmation |
+| Volatility | ATR, Bollinger, realized vol in generated prototype | Keltner/Donchian, Supertrend, volatility regimes, shocks, range estimators |
+| Support/resistance and price action | Lagged ranges, breakout, Fibonacci prior-range proxies, efficiency | Opening range, prior day/week levels, gaps, pivots, false breakout, swing structure with causal confirmation |
+| Chart patterns | Pending | Double tops/bottoms, triangles, channels, flags, head-and-shoulders; objective causal definitions |
+| SMC/ICT | Pending | Structure break, change of character, liquidity sweep, fair value gap, order-block proxies; test as hypotheses, not observed institutional orders |
+| Multiframe | Completed 5/15/30m body/range prototypes; existing registered-close module | 1m to daily/week features, complete bars, prior sessions, no partial future information |
+| Volume/VWAP/market profile | Index volume not established as traded volume | Admitted futures/constituent traded volume, relative volume, VWAP, volume profile, OBV; avoid synthetic index volume |
+| Options and futures | Actual expired intraday contracts and quote history not acquired in this increment | Contract-specific OHLC/OI, expiry/strike selection, term structure, IV/skew/Greeks, PCR, futures basis, roll and costs; point-in-time chain snapshots; no inferred missing quotes |
+| Constituents/sectors/breadth | Pending | Historical membership and weights, stock splits/corporate actions as known then; breadth, sector returns, dispersion, contributions |
+| Cross-market | Pending | India VIX, GIFT NIFTY, Asian/US markets, rates, USD/INR, crude, gold; exchange clocks, lag and holidays |
+| Macro/news | Pending | RBI, CPI, policy and scheduled surprises, company events, time-stamped news and revisions; original availability and terms |
+| Microstructure | Pending | Bid/ask, spread, depth, quote/trade imbalance, liquidity, execution; historical coverage not verified |
+| Calendar/flows | Pending | Time of day, weekday, expiry, holidays, FII/DII and participant data only after release |
+| Models | Logistic, LightGBM, XGBoost, CatBoost synthetic fits; frequency baseline | Persistence, statistical models, RF, linear/logistic, gradient trees, TCN, GRU/LSTM, transformers, calibrated ensembles only if evidence supports |
+| Evaluation | Synthetic chronological folds, prefix/gap checks | Nested chronological splits, common sample coverage, ablation, multiple testing, day-block uncertainty, calibration and untouched holdout; horizons 1/3/5/10/15/30m, 09:15–10:30 IST; separate option execution backtest |
+| Trading outcomes | No market evidence | Actual option quotes/trades, spreads, fees/taxes, slippage, non-execution, risk and abstention; paper-only until validated |
+
+Sources checked 2026-12-08 (documentation, not authenticated retrieval or usage permission):
+- https://upstox.com/developer/api-documentation/v3/get-historical-candle-data/ — native historical candles; assess entitlement, interval/date coverage and terms.
+- https://upstox.com/developer/api-documentation/announcements/expired-instruments-api/ and https://upstox.com/developer/api-documentation/rate-limiting/ — expired contract history is Upstox Plus; do not assume free access or purchase.
+- https://www.nseindia.in/static/resources/historical-reports-capital-market-daily-monthly-archives and https://www.nse.in/all-reports-derivatives — public report listings, India VIX, contract-wise and daily archives; daily reports are not intraday chain snapshots. Verify each file and applicable rights.
+- https://fred.stlouisfed.org/docs/api/fred/series_vintagedates.html and https://fred.stlouisfed.org/docs/api/fred/release/dates.html — vintage/release dates, not necessarily actual intraday data availability. Assess series rights individually.
+- News, historical membership, tick data, global intraday sources still need verification. No data fetched and no paid subscription purchased this turn.
+
+Standalone local generated prototype: nifty_feature_expansion.py SHA256 82f6a430a9944efac7896710845fa08e9d394b7a6afdf9c7ea051250cbbf3c1a, results JSON SHA256 c4eccb8a433e861cd8e8a3fac7de615969887823e4eb58f6eb3066ee3368059f. Executed 703 generated sessions, 52725 candles, 76 columns, 75 prefix comparisons (two generated sessions), gap checks, six horizon label checks, 12 model fits at 5m only, 16.05 sec. Synthetic pattern thresholds are preliminary, not canonical/validated; no market accuracy claims. Source and results delivered as chat artifacts, not committed to repository in this change. Existing repository feature modules not replaced. Actual market training remains pending; no new data collection, spending, deployment or approval state changes.
+
+Next: integrate and test the expanded features with the existing registered calendar and admitted local data; implement remaining candle-only families; investigate historical options and constituent coverage in parallel. Do not add new internal review cycles for ordinary experiments.
