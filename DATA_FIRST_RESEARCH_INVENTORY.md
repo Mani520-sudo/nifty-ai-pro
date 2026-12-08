@@ -33,3 +33,16 @@ Sources checked 2026-12-08 (documentation, not authenticated retrieval or usage 
 Standalone local generated prototype: nifty_feature_expansion.py SHA256 82f6a430a9944efac7896710845fa08e9d394b7a6afdf9c7ea051250cbbf3c1a, results JSON SHA256 c4eccb8a433e861cd8e8a3fac7de615969887823e4eb58f6eb3066ee3368059f. Executed 703 generated sessions, 52725 candles, 76 columns, 75 prefix comparisons (two generated sessions), gap checks, six horizon label checks, 12 model fits at 5m only, 16.05 sec. Synthetic pattern thresholds are preliminary, not canonical/validated; no market accuracy claims. Source and results delivered as chat artifacts, not committed to repository in this change. Existing repository feature modules not replaced. Actual market training remains pending; no new data collection, spending, deployment or approval state changes.
 
 Next: integrate and test the expanded features with the existing registered calendar and admitted local data; implement remaining candle-only families; investigate historical options and constituent coverage in parallel. Do not add new internal review cycles for ordinary experiments.
+
+
+## Increment 2 — generated price-action and indicator research (2026-12-08)
+
+Standalone expanded prototype executed in ChatGPT container, no actual data read. 128 total columns (52 additional), 703 generated sessions / 52,725 bars, 75 prefix comparisons on two sessions, missing-bar checks and handcrafted causal pivot/fair-value-gap checks passed. 27 model fits: 4 models across 3 chronological folds at 5 minutes, logistic across 3 folds at each of 1, 3, 10, 15, 30 minutes. Combined completed fit batches 56.704 seconds; monolithic command hit environment timeout; results saved from successful separate batches. Synthetic results are not market evidence.
+
+New implementations: Wilder DMI/ADX, stochastic K/D, Williams %R, CCI, Keltner, Supertrend, opening ranges at 5/15/30 minutes, prior-range liquidity sweep and structure break candidates, three-bar FVG, causal two-bar-delayed swing confirmation, swing-break/change-of-character proxies, double top/bottom candidates, higher high/lower low and contracting swing-range proxies. Pattern thresholds are preliminary hypotheses. These are OHLC descriptors, not observed institutional orders. Still pending: other named patterns, full chart formations and order-block definitions, cross-session features, volume, VWAP, options/futures, news/global context, historical constituent data, microstructure, real-data ablation and validation. 128 columns is not a completeness or quality claim.
+
+Artifact SHA256:
+- nifty_price_action_research.py e5ca2d4812e3a483235e00aab8b79b1b7d0d78827f77824c12041459d55c0fc8
+- nifty_price_action_results.json 6cf86c5f81c919e42d84c84009c758b9357f1352d64a8f15c65fbdf6e7a9a9ef
+
+Artifact source and results available as chat files, not committed here; only this inventory is updated. No costs, new source collection, authorization, installation or market data fitting. Next priority is actual data admission plus registered-calendar adapter and completing data coverage; routine synthetic coding does not require premium review.
